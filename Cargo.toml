@@ -1,0 +1,22 @@
+[package]
+name = "samsung-video"
+version = "1.0.0"
+license = "MIT"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "default_fonts"] }
+rfd = { version = "0.15", default-features = false }
+tempfile = "3"
+anyhow = "1"
+
+[build-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "ico"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+
+[profile.release]
+strip = true
+opt-level = 2

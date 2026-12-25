@@ -1,0 +1,32 @@
+# Rust toolchain, build products and local caches
+/target/
+/.cargo/
+/.rustup/
+*.rs.bk
+*.pdb
+*.exe
+*.zip
+*.log
+
+# Local media and generated files
+/input/
+/out/
+/output/
+/temp/
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.m4v
+*.webm
+
+# Local configuration and editor files
+.env
+.env.*
+folders.txt
+preferences.txt
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
