@@ -1,0 +1,1164 @@
+import { ComboBox, LineEdit, ScrollView, AboutSlint } from "std-widgets.slint";
+import {
+    Theme,
+    ThemeCheckBox,
+    SegmentedTab,
+    SecondaryButton,
+    PrimaryButton,
+    SummaryBanner,
+    EncodingEditor,
+    EncodingEditorData
+} from "theme.slint";
+
+export struct UiStrings {
+    settings-btn: string,
+    help-btn: string,
+    mode-compress: string,
+    mode-copy: string,
+    folder-original: string,
+    folder-compressed: string,
+    folder-output: string,
+    folder-placeholder: string,
+    browse-btn: string,
+    open-btn: string,
+    video-settings-btn: string,
+    filter-all: string,
+    filter-pending: string,
+    filter-completed: string,
+    filter-attention: string,
+    col-original-name: string,
+    col-output-name: string,
+    col-duration: string,
+    col-original-size: string,
+    col-converted-size: string,
+    col-single-settings: string,
+    col-status: string,
+    rescan-btn: string,
+    open-output-btn: string,
+    start-btn: string,
+    cancel-btn: string,
+
+    // Settings dialog
+    settings-title: string,
+    label-language: string,
+    label-appearance: string,
+    label-transcoder: string,
+    reload-btn: string,
+    save-settings-chk: string,
+    save-settings-desc: string,
+    remove-settings-btn: string,
+    remove-settings-hint: string,
+    remove-confirm-msg: string,
+    confirm-remove-btn: string,
+    removed-notice: string,
+    done-btn: string,
+    close-btn: string,
+
+    // Video settings dialog
+    video-settings-title: string,
+    label-preset: string,
+    loading-presets: string,
+    select-cli-hint: string,
+    label-format: string,
+    label-encoder: string,
+    label-height: string,
+    label-fps: string,
+    label-quality: string,
+    reset-btn: string,
+    label-save-mode: string,
+    save-new-file: string,
+    overwrite-compressed: string,
+    overwrite-mode-warning: string,
+    label-suffix: string,
+    suffix-none: string,
+    suffix-custom: string,
+    suffix-placeholder: string,
+    suffix-invalid-msg: string,
+
+    // Individual dialog
+    individual-title: string,
+    individual-hint: string,
+    reset-all-btn: string,
+
+    // Overwrite confirm dialog
+    overwrite-dialog-title: string,
+    overwrite-dialog-subtitle: string,
+    overwrite-dialog-folder-label: string,
+    overwrite-dialog-warning: string,
+    overwrite-dialog-confirm: string,
+
+    // Help dialog
+    help-title: string,
+    help-intro: string,
+    help-sec1-title: string,
+    help-sec1-body: string,
+    help-sec2-title: string,
+    help-sec2-body: string,
+    help-sec3-title: string,
+    help-sec3-body: string,
+    help-sec4-title: string,
+    help-sec4-body: string,
+    about-ui-title: string,
+}
+
+export component SettingsDialog inherits Rectangle {
+    in property <UiStrings> s;
+    in property <[string]> language-options;
+    in property <int> language-index;
+    in property <[string]> theme-options;
+    in property <string> accent-label;
+    in property <[string]> accent-options;
+    in property <int> accent-index;
+    in property <int> theme-index;
+    in property <string> cli-status;
+    in property <string> cli-path;
+    in property <string> cli-error;
+    in property <bool> cli-loading;
+    in property <bool> save-enabled;
+    in property <bool> confirm-removal;
+    in property <bool> removed-settings;
+    in property <string> settings-error;
+
+    callback language-selected(int);
+    callback accent-selected(int);
+    callback theme-selected(int);
+    callback browse-cli();
+    callback reload-cli();
+    callback toggle-save(bool);
+    callback request-remove-settings();
+    callback confirm-remove-settings();
+    callback cancel-remove-settings();
+    callback close();
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: min(580px, parent.width - 44px);
+        height: min(content.preferred-height, parent.height - 44px);
+        border-radius: 12px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #00000044;
+        drop-shadow-offset-y: 8px;
+
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: s.settings-title;
+                font-family: Theme.font-ui;
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.text-primary;
+            }
+
+            // Language & Appearance card (2-column stacked layout so English never overflows)
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.bg-subtle;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                HorizontalLayout {
+                    padding: 14px;
+                    spacing: 16px;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: s.label-language;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+                        ComboBox {
+                            model: root.language-options;
+                            current-index: root.language-index;
+                            selected => { root.language-selected(self.current-index); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: s.label-appearance;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+                        ComboBox {
+                            model: root.theme-options;
+                            current-index: root.theme-index;
+                            selected => { root.theme-selected(self.current-index); }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        Text {
+                            text: root.accent-label;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+                        ComboBox {
+                            model: root.accent-options;
+                            current-index: root.accent-index;
+                            selected => { root.accent-selected(self.current-index); }
+                        }
+                    }
+                }
+            }
+
+            // Transcoder section
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.bg-subtle;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: s.label-transcoder;
+                            font-family: Theme.font-ui;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.cli-status;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.accent;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        SecondaryButton {
+                            text: s.browse-btn;
+                            enabled: !root.cli-loading;
+                            min-btn-width: 76px;
+                            btn-height: 28px;
+                            clicked => { root.browse-cli(); }
+                        }
+                        SecondaryButton {
+                            text: s.reload-btn;
+                            enabled: !root.cli-loading;
+                            min-btn-width: 78px;
+                            btn-height: 28px;
+                            clicked => { root.reload-cli(); }
+                        }
+                    }
+
+                    if root.cli-path != "" : Rectangle {
+                        border-radius: 5px;
+                        background: Theme.bg-input;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        height: 28px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: root.cli-path;
+                                font-family: Theme.font-ui;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    if root.cli-error != "" : Text {
+                        text: root.cli-error;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // Storage section
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.bg-subtle;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+
+                    ThemeCheckBox {
+                        text: s.save-settings-chk;
+                        checked: root.save-enabled;
+                        toggled => { root.toggle-save(self.checked); }
+                    }
+
+                    Text {
+                        text: s.save-settings-desc;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle { height: 1px; background: Theme.border; }
+
+                    if root.confirm-removal : VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: s.remove-confirm-msg;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            PrimaryButton {
+                                text: s.confirm-remove-btn;
+                                danger: true;
+                                min-btn-width: 86px;
+                                btn-height: 30px;
+                                clicked => { root.confirm-remove-settings(); }
+                            }
+                            SecondaryButton {
+                                text: s.cancel-btn;
+                                min-btn-width: 72px;
+                                btn-height: 30px;
+                                clicked => { root.cancel-remove-settings(); }
+                            }
+                        }
+                    }
+
+                    if !root.confirm-removal && root.removed-settings : Text {
+                        text: s.removed-notice;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        font-weight: 500;
+                        color: Theme.accent;
+                        wrap: word-wrap;
+                    }
+
+                    if !root.confirm-removal && !root.removed-settings : HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        SecondaryButton {
+                            text: s.remove-settings-btn;
+                            min-btn-width: 124px;
+                            btn-height: 30px;
+                            clicked => { root.request-remove-settings(); }
+                        }
+                        Text {
+                            text: s.remove-settings-hint;
+                            font-family: Theme.font-ui;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    if root.settings-error != "" : Text {
+                        text: root.settings-error;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    text: s.done-btn;
+                    min-btn-width: 92px;
+                    btn-height: 34px;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
+component EncoderGuide inherits Rectangle {
+    in property <EncodingEditorData> data;
+    in property <string> close-label;
+    in property <string> s-title;
+    callback close();
+    private property <int> selected-index: data.guide-index;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+    Rectangle {
+        width: min(610px, parent.width - 44px);
+        height: min(520px, parent.height - 44px);
+        border-radius: 12px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        TouchArea {}
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text {
+                text: s-title;
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.text-primary;
+            }
+            ComboBox {
+                model: data.guide-titles;
+                current-index: root.selected-index;
+                selected => { root.selected-index = self.current-index; }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    width: parent.visible-width;
+                    alignment: start;
+                    spacing: 14px;
+                    Rectangle {
+                        background: Theme.accent-soft;
+                        border-radius: 8px;
+                        VerticalLayout {
+                            padding: 12px;
+                            Text {
+                                text: data.guide-intro;
+                                color: Theme.text-primary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Text {
+                        text: data.guide-details[root.selected-index];
+                        font-family: Theme.font-ui;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        color: Theme.text-primary;
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    text: root.close-label;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
+export component VideoSettingsDialog inherits Rectangle {
+    in property <UiStrings> s;
+    in property <bool> compress;
+    in property <bool> overwrite;
+    in property <bool> cli-loading;
+    in property <bool> has-catalog;
+    in property <bool> has-job;
+    in property <string> cli-error;
+    in property <[string]> preset-options;
+    in property <int> preset-index;
+    in property <EncodingEditorData> editor;
+
+    // 0 = Default (_compressed), 1 = None, 2 = Custom
+    in property <int> naming-mode;
+    in-out property <string> custom-suffix;
+    in property <bool> suffix-valid;
+    in property <string> settings-error;
+
+    callback preset-selected(int);
+    callback priority-selected(int);
+    callback format-selected(int);
+    private property <bool> guide-open;
+    callback encoder-selected(int, bool);
+    callback height-selected(int);
+    callback fps-selected(int);
+    callback quality-step(int);
+    callback quality-edited(string);
+    callback quality-reset();
+    callback set-overwrite(bool);
+    callback set-naming(int);
+    callback custom-suffix-edited(string);
+    callback close();
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => {
+            if (root.suffix-valid) { root.close(); }
+        }
+    }
+
+    Rectangle {
+        width: min(760px, parent.width - 40px);
+        height: min(content.preferred-height, parent.height - 40px);
+        border-radius: 12px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #00000044;
+        drop-shadow-offset-y: 8px;
+
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: s.video-settings-title;
+                font-family: Theme.font-ui;
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.text-primary;
+            }
+
+            if root.compress : VerticalLayout {
+                spacing: 12px;
+
+                if root.cli-loading && !root.has-catalog : Text {
+                    text: s.loading-presets;
+                    font-family: Theme.font-ui;
+                    font-size: 13.5px;
+                    color: Theme.text-secondary;
+                }
+
+                if root.has-catalog : HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        width: 82px;
+                        text: s.label-preset;
+                        font-family: Theme.font-ui;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        enabled: !root.cli-loading;
+                        model: root.preset-options;
+                        current-index: root.preset-index;
+                        selected => { root.preset-selected(self.current-index); }
+                    }
+                }
+
+                if !root.cli-loading && !root.has-catalog && root.cli-error == "" : Text {
+                    text: s.select-cli-hint;
+                    font-family: Theme.font-ui;
+                    font-size: 13.5px;
+                    color: Theme.text-secondary;
+                }
+
+                if root.has-catalog && (root.has-job || root.cli-loading) : EncodingEditor {
+                    loading: root.cli-loading;
+                    data: root.editor;
+                    label-format: s.label-format;
+                    label-encoder: s.label-encoder;
+                    show-guide => { root.guide-open = true; }
+                    label-height: s.label-height;
+                    label-fps: s.label-fps;
+                    label-quality: s.label-quality;
+                    label-reset: s.reset-btn;
+                    format-selected(i) => { root.format-selected(i); }
+                    encoder-selected(i, device) => { root.encoder-selected(i, device); }
+                    height-selected(i) => { root.height-selected(i); }
+                    fps-selected(i) => { root.fps-selected(i); }
+                    priority-selected(i) => { root.priority-selected(i); }
+                    quality-step(d) => { root.quality-step(d); }
+                    quality-edited(v) => { root.quality-edited(v); }
+                    quality-reset => { root.quality-reset(); }
+                }
+
+                if root.cli-error != "" : Text {
+                    text: root.cli-error;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+            }
+
+            if !root.compress : VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: s.label-save-mode;
+                    font-family: Theme.font-ui;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    SegmentedTab {
+                        text: s.save-new-file;
+                        active: !root.overwrite;
+                        clicked => { root.set-overwrite(false); }
+                    }
+                    SegmentedTab {
+                        text: s.overwrite-compressed;
+                        active: root.overwrite;
+                        danger: true;
+                        clicked => { root.set-overwrite(true); }
+                    }
+                }
+                if root.overwrite : Rectangle {
+                    border-radius: 8px;
+                    background: Theme.danger-soft;
+                    border-width: 1px;
+                    border-color: Theme.danger-border;
+                    VerticalLayout {
+                        padding: 10px;
+                        Text {
+                            text: s.overwrite-mode-warning;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if root.compress || !root.overwrite : VerticalLayout {
+                spacing: 10px;
+                Rectangle { height: 1px; background: Theme.border; }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Text {
+                        width: 82px;
+                        text: s.label-suffix;
+                        font-family: Theme.font-ui;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    SegmentedTab {
+                        text: "_compressed";
+                        active: root.naming-mode == 0;
+                        clicked => { root.set-naming(0); }
+                    }
+
+                    SegmentedTab {
+                        text: s.suffix-none;
+                        active: root.naming-mode == 1;
+                        clicked => { root.set-naming(1); }
+                    }
+
+                    SegmentedTab {
+                        text: s.suffix-custom;
+                        active: root.naming-mode == 2;
+                        clicked => { root.set-naming(2); }
+                    }
+
+                }
+                if root.naming-mode == 2 : HorizontalLayout {
+                    padding-left: 90px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        text <=> root.custom-suffix;
+                        placeholder-text: s.suffix-placeholder;
+                        edited(v) => { root.custom-suffix-edited(v); }
+                    }
+                }
+
+                if !root.suffix-valid : Text {
+                    text: s.suffix-invalid-msg;
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.danger;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.settings-error != "" : Text {
+                text: root.settings-error;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    text: s.done-btn;
+                    enabled: root.suffix-valid && !root.cli-loading;
+                    min-btn-width: 96px;
+                    btn-height: 34px;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+    if root.guide-open : EncoderGuide {
+        width: 100%;
+        height: 100%;
+        data: root.editor;
+        close-label: s.done-btn;
+        s-title: s.label-encoder;
+        close => { root.guide-open = false; }
+    }
+}
+
+export component IndividualVideoDialog inherits Rectangle {
+    in property <UiStrings> s;
+    in property <string> video-name;
+    in property <EncodingEditorData> editor;
+    in property <string> preview-text;
+    in property <bool> has-overrides;
+
+    callback format-selected(int);
+    private property <bool> guide-open;
+    callback encoder-selected(int, bool);
+    callback height-selected(int);
+    callback fps-selected(int);
+    callback quality-step(int);
+    callback quality-edited(string);
+    callback quality-reset();
+    callback reset-all();
+    callback close();
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: min(760px, parent.width - 40px);
+        height: min(content.preferred-height, parent.height - 40px);
+        border-radius: 12px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #00000044;
+        drop-shadow-offset-y: 8px;
+
+        TouchArea {}
+
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: s.individual-title;
+                    font-family: Theme.font-ui;
+                    font-size: 19px;
+                    font-weight: 700;
+                    color: Theme.text-primary;
+                }
+                Text {
+                    text: root.video-name;
+                    font-family: Theme.font-ui;
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: Theme.accent;
+                    overflow: elide;
+                }
+                Text {
+                    text: s.individual-hint;
+                    font-family: Theme.font-ui;
+                    font-size: 12.5px;
+                    color: Theme.text-secondary;
+                }
+            }
+
+            EncodingEditor {
+                data: root.editor;
+                label-format: s.label-format;
+                label-encoder: s.label-encoder;
+                show-guide => { root.guide-open = true; }
+                label-height: s.label-height;
+                label-fps: s.label-fps;
+                label-quality: s.label-quality;
+                label-reset: s.reset-btn;
+                format-selected(i) => { root.format-selected(i); }
+                encoder-selected(i, device) => { root.encoder-selected(i, device); }
+                height-selected(i) => { root.height-selected(i); }
+                fps-selected(i) => { root.fps-selected(i); }
+                quality-step(d) => { root.quality-step(d); }
+                quality-edited(v) => { root.quality-edited(v); }
+                quality-reset => { root.quality-reset(); }
+            }
+
+            SummaryBanner {
+                text: root.preview-text;
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                alignment: space-between;
+                SecondaryButton {
+                    text: s.reset-all-btn;
+                    enabled: root.has-overrides;
+                    min-btn-width: 128px;
+                    btn-height: 34px;
+                    clicked => { root.reset-all(); }
+                }
+                PrimaryButton {
+                    text: s.done-btn;
+                    min-btn-width: 96px;
+                    btn-height: 34px;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+    if root.guide-open : EncoderGuide {
+        width: 100%;
+        height: 100%;
+        data: root.editor;
+        close-label: s.done-btn;
+        s-title: s.label-encoder;
+        close => { root.guide-open = false; }
+    }
+}
+
+export component OverwriteConfirmDialog inherits Rectangle {
+    in property <UiStrings> s;
+    in property <string> count-text;
+    in property <string> folder-path;
+
+    callback confirm();
+    callback cancel();
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => { root.cancel(); }
+    }
+
+    Rectangle {
+        width: min(500px, parent.width - 48px);
+        height: content.preferred-height;
+        border-radius: 14px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.danger-border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000055;
+        drop-shadow-offset-y: 10px;
+        clip: true;
+
+        TouchArea {}
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 4px;
+            background: Theme.danger-bg;
+        }
+
+        content := VerticalLayout {
+            padding-top: 24px;
+            padding-bottom: 20px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 16px;
+
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.danger-soft;
+                        border-width: 1.5px;
+                        border-color: Theme.danger-border;
+
+                        Text {
+                            text: "!";
+                            font-family: Theme.font-ui;
+                            font-size: 22px;
+                            font-weight: 800;
+                            color: Theme.danger;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 3px;
+                    alignment: center;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: s.overwrite-dialog-title;
+                        font-family: Theme.font-ui;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                    }
+
+                    Text {
+                        text: root.count-text;
+                        font-family: Theme.font-ui;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.bg-subtle;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+
+                    Text {
+                        text: s.overwrite-dialog-folder-label;
+                        font-family: Theme.font-ui;
+                        font-size: 11.5px;
+                        font-weight: 600;
+                        color: Theme.text-muted;
+                    }
+
+                    Text {
+                        text: root.folder-path;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle {
+                border-radius: 8px;
+                background: Theme.danger-soft;
+                border-width: 1px;
+                border-color: Theme.danger-border;
+                clip: true;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 3.5px;
+                    height: parent.height;
+                    background: Theme.danger-bg;
+                }
+
+                VerticalLayout {
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    padding-left: 14px;
+                    padding-right: 12px;
+
+                    Text {
+                        text: s.overwrite-dialog-warning;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+
+                SecondaryButton {
+                    text: s.cancel-btn;
+                    min-btn-width: 88px;
+                    btn-height: 36px;
+                    clicked => { root.cancel(); }
+                }
+
+                PrimaryButton {
+                    text: s.overwrite-dialog-confirm;
+                    danger: true;
+                    min-btn-width: 108px;
+                    btn-height: 36px;
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}
+
+export component HelpDialog inherits Rectangle {
+    in property <UiStrings> s;
+    callback close();
+
+    background: Theme.scrim;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: min(620px, parent.width - 44px);
+        height: min(640px, parent.height - 44px);
+        border-radius: 12px;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #00000044;
+        drop-shadow-offset-y: 8px;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            Text {
+                text: s.help-title;
+                font-family: Theme.font-ui;
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.text-primary;
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 12px;
+                    padding-right: 8px;
+
+                    Text {
+                        text: s.help-intro;
+                        font-family: Theme.font-ui;
+                        font-size: 13.5px;
+                        color: Theme.text-primary;
+                        wrap: word-wrap;
+                    }
+
+                    for sec in [
+                        { title: s.help-sec1-title, body: s.help-sec1-body },
+                        { title: s.help-sec2-title, body: s.help-sec2-body },
+                        { title: s.help-sec3-title, body: s.help-sec3-body },
+                        { title: s.help-sec4-title, body: s.help-sec4-body },
+                    ] : Rectangle {
+                        border-radius: 8px;
+                        background: Theme.bg-subtle;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Text {
+                                text: sec.title;
+                                font-family: Theme.font-ui;
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.accent;
+                            }
+                            Text {
+                                text: sec.body;
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    // Royalty-Free License attribution via official AboutSlint widget
+                    Rectangle {
+                        border-radius: 8px;
+                        background: Theme.bg-subtle;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text {
+                                text: s.about-ui-title;
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: center;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                AboutSlint {
+                                    preferred-height: 96px;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+
+            HorizontalLayout {
+                alignment: end;
+                PrimaryButton {
+                    text: s.close-btn;
+                    min-btn-width: 92px;
+                    btn-height: 34px;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}

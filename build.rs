@@ -3,6 +3,12 @@ use image::imageops::FilterType;
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    slint_build::compile_with_config(
+        "ui/app.slint",
+        slint_build::CompilerConfiguration::new().with_style("fluent".into()),
+    )
+    .expect("Slint UI compilation failed");
+
     println!("cargo:rerun-if-changed=assets/icon.png");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let source = image::open("assets/icon.png").expect("Read app icon");
@@ -11,9 +17,6 @@ fn main() {
         let image = source
             .resize_exact(size, size, FilterType::Lanczos3)
             .to_rgba8();
-        if size == 128 {
-            fs::write(out.join("icon.rgba"), image.as_raw()).unwrap();
-        }
         frames.push(
             IcoFrame::as_png(image.as_raw(), size, size, image::ExtendedColorType::Rgba8).unwrap(),
         );

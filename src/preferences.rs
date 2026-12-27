@@ -1,6 +1,12 @@
 use crate::batch::{valid_suffix, DEFAULT_SUFFIX};
-use eframe::egui::ThemePreference;
 use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemePreference {
+    System,
+    Light,
+    Dark,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Language {
@@ -24,6 +30,7 @@ impl Language {
         let mut result = message.to_owned();
         for (zh, en) in [
             ("無法記住資料夾：", "Cannot save folder preferences: "),
+            ("資料夾掃描中斷", "Folder scan interrupted"),
             (
                 "處理中斷，請重新掃描。",
                 "Processing interrupted. Rescan the folders.",
@@ -33,11 +40,51 @@ impl Language {
                 "原片、壓縮片和成品請使用三個不同的資料夾。",
                 "Choose three different folders.",
             ),
+            (
+                "原片與壓縮片請使用不同資料夾。",
+                "Choose separate folders for original and compressed files.",
+            ),
+            (
+                "原片與壓縮片必須是不同檔案",
+                "Original and compressed files must be different",
+            ),
+            (
+                "無法覆蓋壓縮片，請確認檔案未被其他程式使用",
+                "Cannot replace compressed file. Close other apps using it.",
+            ),
             ("無法讀取壓縮片資料夾", "Cannot read the compressed folder"),
             (
                 "另一支影片使用相同的成品檔名",
                 "Two videos would use the same output name",
             ),
+            ("已取消", "Cancelled"),
+            ("已寫入 ", "Written: "),
+            ("原片缺少 ", "Missing in source: "),
+            ("未寫入拍攝資訊", "Capture metadata was not written"),
+            ("已保留壓縮片", "Encoded video retained"),
+            ("畫質超出編碼器範圍", "Quality outside encoder range"),
+            (
+                "原片與成品請使用不同資料夾。",
+                "Choose separate input and output folders.",
+            ),
+            (
+                "原片沒有可用的拍攝資訊",
+                "No capture metadata in the original",
+            ),
+            ("無法辨識 HandBrakeCLI 版本", "Unknown HandBrakeCLI version"),
+            (
+                "無法讀取 HandBrakeCLI 預設或編碼器",
+                "Cannot read HandBrakeCLI presets or encoders",
+            ),
+            ("無法讀取預設設定", "Cannot load preset settings"),
+            ("無法驗證壓縮片", "Cannot verify the encoded video"),
+            ("已有同名成品", "Output file already exists"),
+            (
+                "輸出格式與影片編碼器不相容",
+                "Incompatible container and encoder",
+            ),
+            ("此電腦無法使用編碼器", "Unavailable encoder"),
+            ("不支援的輸出格式", "Unsupported output format"),
             ("檔名後綴無效", "Invalid filename suffix"),
             ("MP4 區塊長度錯誤", "Invalid MP4 box length"),
             ("不支援分段 MP4", "Fragmented MP4 is unsupported"),
@@ -81,6 +128,20 @@ impl Language {
                 result = result.replace(zh, en);
             }
         }
+        if message.starts_with("已寫入 ") {
+            for (zh, en) in [
+                ("拍攝時間", "capture time"),
+                ("時區", "time zone"),
+                ("機型", "model"),
+                ("鏡頭資訊", "lens"),
+                ("縮圖", "thumbnail"),
+                ("位置", "location"),
+                ("、", ", "),
+                ("　", " · "),
+            ] {
+                result = result.replace(zh, en);
+            }
+        }
         result
     }
 }
@@ -96,16 +157,20 @@ pub enum Naming {
 pub struct Preferences {
     pub language: Language,
     pub theme: ThemePreference,
+    pub accent: i32,
     pub naming: Naming,
     pub custom: String,
+    pub cli: Option<std::path::PathBuf>,
 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             language: Language::Chinese,
             theme: ThemePreference::System,
+            accent: 0,
             naming: Naming::Default,
             custom: "_壓縮版".into(),
+            cli: None,
         }
     }
 }
@@ -126,10 +191,12 @@ impl Preferences {
             for line in data.lines() {
                 match line.split_once('=') {
                     Some(("language", "en")) => p.language = Language::English,
+                    Some(("accent", value)) => p.accent = value.parse().unwrap_or(0).clamp(0, 9),
                     Some(("theme", "dark")) => p.theme = ThemePreference::Dark,
                     Some(("theme", "light")) => p.theme = ThemePreference::Light,
                     Some(("naming", "none")) => p.naming = Naming::None,
                     Some(("naming", "custom")) => p.naming = Naming::Custom,
+                    Some(("cli", s)) if !s.is_empty() => p.cli = Some(s.into()),
                     Some(("custom", s)) if valid_suffix(s) => p.custom = s.into(),
                     _ => {}
                 }
@@ -153,8 +220,10 @@ impl Preferences {
         std::fs::write(
             path,
             format!(
-                "language={language}\ntheme={theme}\nnaming={naming}\ncustom={}",
-                self.custom
+                "language={language}\ntheme={theme}\naccent={}\nnaming={naming}\ncustom={}\ncli={}",
+                self.accent,
+                self.custom,
+                self.cli.as_deref().unwrap_or(Path::new("")).display()
             ),
         )
     }

@@ -103,6 +103,178 @@ fn time_width(bytes: &[u8]) -> Result<usize> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct VideoInfo {
+    pub codec: String,
+    pub depth: Option<u8>,
+    pub width: u16,
+    pub height: u16,
+    pub fps: Option<f64>,
+    pub capture: CaptureDetails,
+}
+
+fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?))
+}
+
+fn average_fps(table: &[u8], scale: u32) -> Option<f64> {
+    let count = u32_at(table, 4)? as usize;
+    let entries = table.get(8..)?.chunks_exact(8);
+    if entries.len() < count { return None; }
+    let mut frames = 0.;
+    let mut ticks = 0.;
+    for entry in entries.take(count) {
+        let samples = f64::from(u32_at(entry, 0)?);
+        frames += samples;
+        ticks += samples * f64::from(u32_at(entry, 4)?);
+    }
+    (ticks > 0. && scale > 0).then(|| frames * f64::from(scale) / ticks)
+}
+
+fn video_track(track: &[u8]) -> Option<VideoInfo> {
+    let track = children(track).ok()?;
+    let media = children(get(&track, b"mdia")?).ok()?;
+    if get(&media, b"hdlr")?.get(8..12)? != b"vide" { return None; }
+    let header = get(&media, b"mdhd")?;
+    let scale = u32_at(header, 4 + 2 * time_width(header).ok()?)?;
+    let info = children(get(&media, b"minf")?).ok()?;
+    let table = children(get(&info, b"stbl")?).ok()?;
+    let fps = get(&table, b"stts").and_then(|data| average_fps(data, scale));
+    let descriptions = children(get(&table, b"stsd")?.get(8..)?).ok()?;
+    let (tag, entry) = descriptions.first()?;
+    let width = u16::from_be_bytes(entry.get(24..26)?.try_into().ok()?);
+    let height = u16::from_be_bytes(entry.get(26..28)?.try_into().ok()?);
+    let config = entry.get(78..).and_then(|data| children(data).ok()).unwrap_or_default();
+    let (codec, depth) = match tag {
+        b"avc1" | b"avc3" => {
+            let profile = get(&config, b"avcC").and_then(|data| data.get(1));
+            ("H.264", match profile {
+                Some(66 | 77 | 88 | 100) => Some(8),
+                Some(110) => Some(10),
+                _ => None,
+            })
+        }
+        b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => {
+            let depth = get(&config, b"hvcC").and_then(|data| data.get(17)).map(|bits| 8 + (bits & 7));
+            ("H.265", depth)
+        }
+        b"av01" => {
+            let depth = get(&config, b"av1C").and_then(|data| data.get(2)).map(|bits| {
+                if bits & 0x40 == 0 { 8 } else if bits & 0x20 != 0 { 12 } else { 10 }
+            });
+            ("AV1", depth)
+        }
+        b"vp09" => ("VP9", get(&config, b"vpcC").and_then(|data| data.get(6)).map(|bits| bits >> 4)),
+        b"mp4v" => ("MPEG-4", None),
+        b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x" => ("ProRes", None),
+        _ => (std::str::from_utf8(tag).ok()?, None),
+    };
+    Some(VideoInfo { codec: codec.into(), depth, width, height, fps, capture: CaptureDetails::default() })
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CaptureDetails {
+    pub model: Option<String>,
+    pub android: Option<String>,
+    pub timezone: Option<String>,
+    pub recorded: Option<String>,
+    pub capture_fps: Option<f32>,
+    pub cami: Option<String>,
+}
+
+fn readable_text(data: &[u8]) -> Option<String> {
+    let value = std::str::from_utf8(data).ok()?.trim_matches(char::from(0)).trim();
+    (!value.is_empty() && value.len() <= 100 && !value.chars().any(char::is_control))
+        .then(|| value.to_owned())
+}
+
+fn capture_details(parts: &Boxes<'_>) -> CaptureDetails {
+    let mut details = CaptureDetails::default();
+    if let Some(user) = get(parts, b"udta").and_then(|data| children(data).ok()) {
+        details.model = get(&user, b"auth").and_then(|data| data.get(6..)).and_then(readable_text);
+        details.cami = get(&user, b"cami").and_then(|data| data.get(4..)).and_then(readable_text);
+    }
+    if let Some(meta) = get(parts, b"meta").and_then(|data| metadata(data).ok()) {
+        for ((kind, key), value) in meta.entries {
+            if &kind != b"mdta" { continue; }
+            let Some(data) = children(value).ok().and_then(|items| get(&items, b"data")) else { continue };
+            let Some(payload) = data.get(8..) else { continue };
+            match key {
+                b"com.apple.quicktime.model" => details.model = readable_text(payload).or(details.model),
+                b"com.android.version" => details.android = readable_text(payload),
+                b"com.samsung.android.utc_offset" => details.timezone = readable_text(payload),
+                b"com.apple.quicktime.creationdate" => details.recorded = readable_text(payload),
+                b"com.android.capture.fps" if u32_at(data, 0) == Some(23) => {
+                    details.capture_fps = u32_at(payload, 0).map(f32::from_bits)
+                        .filter(|fps| fps.is_finite() && *fps > 0.);
+                }
+                _ => {}
+            }
+        }
+    }
+    if details.recorded.is_none() {
+        // MP4 creation timestamps use seconds since 1904-01-01 UTC.
+        let utc = get(parts, b"mvhd").and_then(|header| times(header).ok())
+            .map(|times| times[0]).filter(|time| *time > 0)
+            .and_then(|time| i64::try_from(time).ok())
+            .and_then(|time| chrono::DateTime::from_timestamp(time - 2_082_844_800, 0));
+        if let Some(utc) = utc {
+            let offset = details.timezone.as_deref().and_then(|value| {
+                let bytes = value.as_bytes();
+                if bytes.len() != 5 || !matches!(bytes[0], b'+' | b'-') { return None; }
+                let hours = value.get(1..3)?.parse::<i32>().ok()?;
+                let minutes = value.get(3..5)?.parse::<i32>().ok()?;
+                if hours > 23 || minutes > 59 { return None; }
+                let seconds = hours * 3600 + minutes * 60;
+                chrono::FixedOffset::east_opt(if bytes[0] == b'-' { -seconds } else { seconds })
+            });
+            details.recorded = Some(match offset {
+                Some(zone) => utc.with_timezone(&zone).format("%Y-%m-%d %H:%M:%S").to_string(),
+                None => utc.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            });
+        }
+    }
+    details
+}
+
+pub fn inspect(path: &Path) -> (Option<f64>, Option<VideoInfo>) {
+    let Ok(mut file) = File::open(path) else { return (None, None) };
+    let Ok(movie) = movie(&mut file) else {
+        return (None, None);
+    };
+    let Ok(parts) = children(&movie.data) else { return (None, None) };
+    let mut info = parts.iter().filter(|(tag, _)| tag == b"trak").find_map(|(_, track)| video_track(track));
+    if let Some(video) = &mut info {
+        video.capture = capture_details(&parts);
+    }
+    (get(&parts, b"mvhd").and_then(duration), info)
+}
+
+pub fn duration_seconds(path: &Path) -> Option<f64> {
+    let movie = movie(&mut File::open(path).ok()?).ok()?;
+    duration(get(&children(&movie.data).ok()?, b"mvhd")?)
+}
+
+fn duration(header: &[u8]) -> Option<f64> {
+    let width = time_width(header).ok()?;
+    let offset = 4 + 2 * width;
+    let timescale = u32::from_be_bytes(header.get(offset..offset + 4)?.try_into().ok()?);
+    let raw = header.get(offset + 4..offset + 4 + width)?;
+    let ticks = if width == 4 {
+        let value = u32::from_be_bytes(raw.try_into().ok()?);
+        if value == u32::MAX {
+            return None;
+        }
+        u64::from(value)
+    } else {
+        u64::from_be_bytes(raw.try_into().ok()?)
+    };
+    if timescale == 0 || ticks == 0 || ticks == u64::MAX {
+        return None;
+    }
+    Some(ticks as f64 / f64::from(timescale))
+}
+
 fn times(bytes: &[u8]) -> Result<[u64; 2]> {
     let width = time_width(bytes)?;
     let mut result = [0; 2];
@@ -158,6 +330,7 @@ fn track(bytes: &[u8], times: [u64; 2]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+const CAPTURE_BOXES: &[&Tag] = &[b"auth", b"smta", b"cami", b".xyz", b"\xa9xyz", b"\xa9day"];
 const CAPTURE_KEYS: &[&[u8]] = &[
     b"com.android.version",
     b"com.samsung.android.utc_offset",
@@ -243,19 +416,19 @@ fn merge_meta(source: &[u8], target: Option<&[u8]>) -> Result<Vec<u8>> {
     Ok(output)
 }
 
-fn merge(original: &[u8], compressed: &[u8]) -> Result<Vec<u8>> {
+fn merge(original: &[u8], compressed: &[u8], strict: bool) -> Result<Vec<u8>> {
     let src = children(original)?;
     let dst = children(compressed)?;
     let times = times(get(&src, b"mvhd").context("找不到原片時間")?)?;
-    ensure!(times[0] != 0, "原片缺少拍攝時間");
+    ensure!(!strict || times[0] != 0, "原片缺少拍攝時間");
     let user = children(get(&src, b"udta").unwrap_or_default())?;
     ensure!(
-        get(&user, b"smta").is_some() || get(&user, b"cami").is_some(),
+        !strict || get(&user, b"smta").is_some() || get(&user, b"cami").is_some(),
         "原片缺少 Samsung 拍攝資料"
     );
     let mut tags = Vec::new();
     let mut copied = Vec::new();
-    for tag in [b"auth", b"smta", b"cami", b".xyz", b"\xa9xyz", b"\xa9day"] {
+    for &tag in CAPTURE_BOXES {
         if let Some(bytes) = get(&user, tag) {
             append(&mut tags, tag, bytes)?;
             copied.push(*tag);
@@ -269,14 +442,14 @@ fn merge(original: &[u8], compressed: &[u8]) -> Result<Vec<u8>> {
     let mut output = Vec::new();
     for (tag, data) in &dst {
         match tag {
-            b"mvhd" => append(&mut output, tag, &stamp(data, times)?)?,
-            b"trak" => append(&mut output, tag, &track(data, times)?)?,
+            b"mvhd" if times[0] != 0 => append(&mut output, tag, &stamp(data, times)?)?,
+            b"trak" if times[0] != 0 => append(&mut output, tag, &track(data, times)?)?,
             b"udta" | b"meta" => continue,
             _ => append(&mut output, tag, data)?,
         }
     }
     append(&mut output, b"udta", &tags)?;
-    if let Some(source) = get(&src, b"meta") {
+    if let Some(source) = get(&src, b"meta").filter(|data| strict || metadata(data).is_ok()) {
         append(
             &mut output,
             b"meta",
@@ -294,12 +467,83 @@ fn copy_range(input: &mut File, output: &mut File, size: u64) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+pub struct Capture {
+    pub time: u64,
+    pub boxes: Vec<(Tag, Vec<u8>)>,
+    pub fields: Vec<(String, Vec<u8>)>,
+}
+
+pub fn capture(path: &Path) -> Result<Capture> {
+    let movie = movie(&mut File::open(path)?)?;
+    let parts = children(&movie.data)?;
+    let time = times(get(&parts, b"mvhd").context("找不到原片時間")?)?[0];
+    let user = children(get(&parts, b"udta").unwrap_or_default())?;
+    let boxes = CAPTURE_BOXES
+        .iter()
+        .filter_map(|&tag| get(&user, tag).map(|data| (*tag, data.to_vec())))
+        .collect();
+    let mut fields = Vec::new();
+    if let Some(meta) = get(&parts, b"meta").and_then(|raw| metadata(raw).ok()) {
+        for ((kind, key), data) in meta.entries {
+            if &kind == b"mdta" && CAPTURE_KEYS.contains(&key) {
+                fields.push((String::from_utf8_lossy(key).into_owned(), data.to_vec()));
+            }
+        }
+    }
+    fields.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Capture {
+        time,
+        boxes,
+        fields,
+    })
+}
+
 pub fn process(original: &Path, compressed: &Path, destination: &Path) -> Result<()> {
+    write_capture(original, compressed, destination, true)
+}
+
+pub fn overwrite_compressed(
+    original: &Path,
+    compressed: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
+    ensure!(
+        original.canonicalize()? != compressed.canonicalize()?,
+        "原片與壓縮片必須是不同檔案"
+    );
+    let pending = prepare_capture(original, compressed, compressed, true)?;
+    ensure!(!cancel.load(std::sync::atomic::Ordering::Relaxed), "已取消");
+    pending
+        .persist(compressed)
+        .context("無法覆蓋壓縮片，請確認檔案未被其他程式使用")?;
+    Ok(())
+}
+
+pub fn write_capture(
+    original: &Path,
+    compressed: &Path,
+    destination: &Path,
+    strict: bool,
+) -> Result<()> {
+    let pending = prepare_capture(original, compressed, destination, strict)?;
+    pending
+        .persist_noclobber(destination)
+        .context("無法儲存成品，請確認檔案是否已存在")?;
+    Ok(())
+}
+
+fn prepare_capture(
+    original: &Path,
+    compressed: &Path,
+    destination: &Path,
+    strict: bool,
+) -> Result<tempfile::NamedTempFile> {
     let source = movie(&mut File::open(original)?).context("讀取原片失敗")?;
     let mut input = File::open(compressed)?;
     let target = movie(&mut input).context("讀取壓縮片失敗")?;
     ensure!(!target.open_ended, "影片尾端區塊沒有固定長度，無法安全寫入");
-    let merged = merge(&source.data, &target.data)?;
+    let merged = merge(&source.data, &target.data, strict)?;
     let mut pending =
         tempfile::NamedTempFile::new_in(destination.parent().context("找不到成品資料夾")?)?;
     let output = pending.as_file_mut();
@@ -319,8 +563,5 @@ pub fn process(original: &Path, compressed: &Path, destination: &Path) -> Result
     output.write_all(&merged)?;
     output.sync_all()?;
     ensure!(movie(output)?.data == merged, "寫入後驗證失敗");
-    pending
-        .persist_noclobber(destination)
-        .context("無法儲存成品，請確認檔案是否已存在")?;
-    Ok(())
+    Ok(pending)
 }

@@ -1,0 +1,857 @@
+import { Palette, ComboBox, LineEdit } from "std-widgets.slint";
+
+export global Theme {
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    out property <color> bg-canvas: dark ? #171b20 : #f3f6f8;
+    out property <color> bg-surface: dark ? #20252c : #ffffff;
+    out property <color> bg-elevated: dark ? #272d36 : #ffffff;
+    out property <color> bg-subtle: dark ? #1b2027 : #eef3f5;
+    out property <color> bg-hover: dark ? #2e3640 : #e6eef1;
+    out property <color> bg-input: dark ? #15191e : #f8fafb;
+
+    out property <color> border: dark ? #323a45 : #dce3e8;
+    out property <color> border-strong: dark ? #444f5e : #c3cfd7;
+
+    out property <color> text-primary: dark ? #eef2f6 : #1d2731;
+    out property <color> text-secondary: dark ? #aeb8c4 : #506270;
+    out property <color> text-muted: dark ? #7e8b99 : #748594;
+
+    in-out property <int> accent-index: 0;
+    out property <color> accent:
+        accent-index == 1 ? (dark ? #80baff : #165cb9) :
+        accent-index == 2 ? (dark ? #c2a4ff : #7040b0) :
+        accent-index == 3 ? (dark ? #ffb76f : #a54a00) :
+        accent-index == 4 ? (dark ? #ff9bba : #b32559) :
+        accent-index == 5 ? (dark ? #92db9c : #20733f) :
+        accent-index == 6 ? (dark ? #a8afff : #4446ad) :
+        accent-index == 7 ? (dark ? #f6d56a : #866200) :
+        accent-index == 8 ? (dark ? #72d8fa : #00678b) :
+        accent-index == 9 ? (dark ? #bfcbd9 : #526479) :
+        dark ? #4fd1be : #006e68;
+    out property <color> accent-hover: dark ? accent.brighter(0.12) : accent.darker(0.16);
+    out property <color> accent-pressed: accent.darker(0.25);
+    out property <color> accent-soft: accent.with-alpha(0.14);
+    out property <color> accent-border: accent.with-alpha(0.36);
+    out property <color> accent-fg: dark ? #13191f : #ffffff;
+
+    out property <color> danger: dark ? #f28b79 : #b8322a;
+    out property <color> danger-bg: dark ? #c93b32 : #b8322a;
+    out property <color> danger-bg-hover: dark ? #d94a41 : #9e2922;
+    out property <color> danger-soft: dark ? #3a1f1e : #fdf0ef;
+    out property <color> danger-border: dark ? #7c3531 : #ecc2be;
+
+    out property <color> scrim: dark ? #000000aa : #0f172077;
+    out property <string> font-ui: "Microsoft JhengHei UI";
+}
+
+export struct SummaryChip {
+    label: string,
+    value: string,
+    // 0 = neutral, 1 = accent, 2 = danger
+    tone: int,
+}
+
+export component SegmentedTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 6px;
+    background: active
+        ? (danger ? Theme.danger-soft : Theme.accent-soft)
+        : (touch.has-hover && enabled ? Theme.bg-hover : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: danger ? Theme.danger-border : Theme.accent-border;
+    opacity: enabled ? 1.0 : 0.55;
+
+    animate background { duration: 110ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 13.5px;
+            font-weight: active ? 600 : 500;
+            color: active
+                ? (danger ? Theme.danger : Theme.accent)
+                : Theme.text-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component FilterPill inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 15px;
+    background: active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-hover : Theme.bg-surface);
+    border-width: 1px;
+    border-color: active ? Theme.accent-border : Theme.border;
+
+    animate background { duration: 110ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: active ? 600 : 500;
+            color: active ? Theme.accent : Theme.text-primary;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px;
+                min-width: 22px;
+                border-radius: 10px;
+                background: active ? Theme.accent : Theme.bg-subtle;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    alignment: center;
+                    Text {
+                        text: root.count;
+                        font-family: Theme.font-ui;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        color: active ? Theme.accent-fg : Theme.text-secondary;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SecondaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> highlighted: false;
+    in property <length> min-btn-width: 68px;
+    in property <length> btn-height: 30px;
+    callback clicked();
+
+    min-width: min-btn-width;
+    height: btn-height;
+    border-radius: 6px;
+    background: !enabled ? Theme.bg-subtle
+        : touch.pressed ? Theme.bg-subtle
+        : touch.has-hover ? Theme.bg-hover
+        : highlighted ? Theme.accent-soft : Theme.bg-surface;
+    border-width: 1px;
+    border-color: !enabled ? Theme.border
+        : highlighted ? Theme.accent-border
+        : touch.has-hover ? Theme.border-strong : Theme.border;
+    opacity: enabled ? 1.0 : 0.52;
+
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 13.5px;
+            font-weight: highlighted ? 600 : 500;
+            color: highlighted ? Theme.accent : Theme.text-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    in property <length> min-btn-width: 96px;
+    in property <length> btn-height: 34px;
+    callback clicked();
+
+    min-width: min-btn-width;
+    height: btn-height;
+    border-radius: 7px;
+    background: !enabled ? Theme.border
+        : danger ? (touch.has-hover ? Theme.danger-bg-hover : Theme.danger-bg)
+        : touch.pressed ? Theme.accent-pressed
+        : touch.has-hover ? Theme.accent-hover : Theme.accent;
+    opacity: enabled ? 1.0 : 0.55;
+
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 14px;
+            font-weight: 600;
+            color: danger ? #ffffff : (enabled ? Theme.accent-fg : Theme.text-muted);
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StatusBadge inherits Rectangle {
+    in property <string> text;
+    // 0 = neutral (Ready), 1 = accent (Existing/Done/Working), 2 = danger (Missing/Failed)
+    in property <int> tone: 0;
+
+    height: 24px;
+    border-radius: 12px;
+    background: tone == 2 ? Theme.danger-soft
+        : tone == 1 ? Theme.accent-soft
+        : Theme.bg-subtle;
+    border-width: 1px;
+    border-color: tone == 2 ? Theme.danger-border
+        : tone == 1 ? Theme.accent-border
+        : Theme.border;
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            font-weight: 600;
+            color: tone == 2 ? Theme.danger
+                : tone == 1 ? Theme.accent
+                : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component SummaryChipsBar inherits Rectangle {
+    in property <[SummaryChip]> chips;
+    in property <bool> warning: false;
+
+    height: 36px;
+    border-radius: 7px;
+    background: warning ? Theme.danger-soft : Theme.bg-subtle;
+    border-width: 1px;
+    border-color: warning ? Theme.danger-border : Theme.border;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3.5px;
+        height: parent.height;
+        background: warning ? Theme.danger : Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: start;
+
+        for chip in root.chips : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 24px;
+                border-radius: 5px;
+                background: chip.tone == 2 ? Theme.danger-soft
+                    : chip.tone == 1 ? Theme.accent-soft
+                    : Theme.bg-surface;
+                border-width: 1px;
+                border-color: chip.tone == 2 ? Theme.danger-border
+                    : chip.tone == 1 ? Theme.accent-border
+                    : Theme.border;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    if chip.label != "" : Text {
+                        text: chip.label;
+                        font-family: Theme.font-ui;
+                        font-size: 11.5px;
+                        font-weight: 500;
+                        color: chip.tone == 2 ? Theme.danger : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: chip.value;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        font-weight: chip.tone != 0 ? 700 : 600;
+                        color: chip.tone == 2 ? Theme.danger
+                            : chip.tone == 1 ? Theme.accent
+                            : Theme.text-primary;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SummaryBanner inherits Rectangle {
+    in property <string> text;
+    in property <bool> warning: false;
+
+    height: 32px;
+    border-radius: 7px;
+    background: warning ? Theme.danger-soft : Theme.accent-soft;
+    border-width: 1px;
+    border-color: warning ? Theme.danger-border : Theme.accent-border;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3.5px;
+        height: parent.height;
+        background: warning ? Theme.danger : Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        alignment: start;
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 500;
+            color: warning ? Theme.danger : Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component FolderRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> path-text;
+    in property <string> placeholder;
+    in property <string> browse-label;
+    in property <string> open-label;
+    in property <bool> enabled: true;
+    in property <bool> can-open: false;
+    callback browse();
+    callback open();
+
+    spacing: 8px;
+    height: 30px;
+
+    Text {
+        width: 92px;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+        height: 30px;
+        border-radius: 6px;
+        background: Theme.bg-input;
+        border-width: 1px;
+        border-color: (path-touch.has-hover && enabled) ? Theme.accent : Theme.border;
+        clip: true;
+
+        animate border-color { duration: 100ms; }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: start;
+            Text {
+                text: path-text == "" ? placeholder : path-text;
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: path-text == "" ? Theme.text-muted : Theme.text-primary;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        path-touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: enabled ? pointer : default;
+            clicked => { root.browse(); }
+        }
+    }
+
+    SecondaryButton {
+        text: root.browse-label;
+        min-btn-width: 78px;
+        btn-height: 30px;
+        enabled: root.enabled;
+        clicked => { root.browse(); }
+    }
+
+    SecondaryButton {
+        text: root.open-label;
+        min-btn-width: 64px;
+        btn-height: 30px;
+        enabled: root.enabled && root.can-open;
+        clicked => { root.open(); }
+    }
+}
+
+export component ThemeCheckBox inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+    min-height: 22px;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-label: text;
+    forward-focus: keys;
+    accessible-action-default => { root.toggle(); }
+    function toggle() {
+        if enabled {
+            checked = !checked;
+            toggled();
+        }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.toggle();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { keys.focus(); root.toggle(); }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
+            border-width: keys.has-focus ? 2px : 1px;
+            border-color: root.checked || touch.has-hover || keys.has-focus ? Theme.accent : Theme.border-strong;
+            background: root.checked ? Theme.accent : Theme.bg-surface;
+            opacity: root.enabled ? 1 : 0.62;
+            if root.checked : Path {
+                width: 12px;
+                height: 9px;
+                viewbox-width: 18;
+                viewbox-height: 18;
+                stroke: Theme.accent-fg;
+                stroke-width: 2px;
+                MoveTo { x: 1; y: 8; }
+                LineTo { x: 6; y: 15; }
+                LineTo { x: 17; y: 3; }
+            }
+        }
+        if root.text != "" : Text {
+            text: root.text;
+            color: Theme.text-primary;
+            font-size: 13.5px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component ProgressFill inherits Rectangle {
+    in property <float> ratio;
+    in property <bool> running;
+    height: 100%;
+    in property <length> track-width;
+    width: track-width * max(0.0, min(1.0, ratio));
+    x: 0px;
+    y: 0px;
+    border-radius: self.height / 2;
+    background: Theme.accent;
+    clip: true;
+    animate width { duration: 120ms; }
+
+    if running : Rectangle {
+        width: min(100px, parent.width);
+        height: parent.height;
+        x: (parent.width + self.width) * (mod(animation-tick(), 1.6s) / 1.6s) - self.width;
+        background: @linear-gradient(90deg, transparent, #ffffff60, transparent);
+    }
+}
+
+export struct EncodingEditorData {
+    format-options: [string],
+    format-index: int,
+    device-options: [string],
+    device-index: int,
+    guide-intro: string,
+    guide-titles: [string],
+    guide-details: [string],
+    guide-index: int,
+    guide-label: string,
+    encoder-options: [string],
+    encoder-index: int,
+    height-options: [string],
+    height-index: int,
+    fps-options: [string],
+    fps-index: int,
+    priority-options: [string],
+    priority-index: int,
+    has-numeric-quality: bool,
+    quality-text: string,
+    quality-scale-label: string,
+    quality-fixed-text: string,
+    quality-can-reset: bool,
+    quality-help: string,
+}
+
+export component EncodingEditor inherits Rectangle {
+    in property <EncodingEditorData> data;
+    in property <bool> loading;
+    in property <string> label-format;
+    in property <string> label-encoder;
+    in property <string> label-height;
+    in property <string> label-fps;
+    in property <string> label-quality;
+    in property <string> label-reset;
+
+    in-out property <bool> pinned-help: false;
+
+    callback format-selected(int);
+    callback show-guide();
+    callback encoder-selected(int, bool);
+    callback height-selected(int);
+    callback fps-selected(int);
+    callback priority-selected(int);
+    callback quality-step(int);
+    callback quality-edited(string);
+    callback quality-reset();
+
+    border-radius: 8px;
+    background: Theme.bg-subtle;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+
+        HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 82px;
+                    text: root.label-format;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.loading;
+                    model: data.format-options;
+                    current-index: data.format-index;
+                    selected => { root.format-selected(self.current-index); }
+                }
+        }
+
+        HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 82px;
+                    text: root.label-encoder;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: data.device-options;
+                    current-index: data.device-index;
+                    enabled: !root.loading && (data.device-options.length > 1 || data.device-index < 0);
+                    selected => { root.encoder-selected(self.current-index, true); }
+                }
+                ComboBox {
+                    horizontal-stretch: 2;
+                    enabled: !root.loading && data.device-index >= 0 && data.encoder-options.length > 1;
+                    model: data.encoder-options;
+                    current-index: data.encoder-index;
+                    selected => { root.encoder-selected(self.current-index, false); }
+                }
+                SecondaryButton {
+                    text: data.guide-label;
+                    enabled: !root.loading;
+                    min-btn-width: 58px;
+                    clicked => {
+                        root.pinned-help = false;
+                        root.show-guide();
+                    }
+                }
+        }
+
+        HorizontalLayout {
+            spacing: 18px;
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                Text {
+                    width: 82px;
+                    text: root.label-height;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.loading;
+                    model: data.height-options;
+                    current-index: data.height-index;
+                    selected => { root.height-selected(self.current-index); }
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                Text {
+                    width: 82px;
+                    text: root.label-fps;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    enabled: !root.loading;
+                    model: data.fps-options;
+                    current-index: data.fps-index;
+                    selected => { root.fps-selected(self.current-index); }
+                }
+            }
+        }
+
+        quality-row := HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            height: 32px;
+
+            Text {
+                width: 82px;
+                text: root.label-quality;
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+
+            if data.priority-options.length > 0 : HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                for label[index] in data.priority-options : SegmentedTab {
+                    horizontal-stretch: 1;
+                    text: label;
+                    active: index == data.priority-index;
+                    clicked => { root.priority-selected(index); }
+                }
+            }
+
+            if data.has-numeric-quality : HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: "−";
+                        min-btn-width: 30px;
+                        btn-height: 30px;
+                        clicked => { root.quality-step(-1); }
+                    }
+                }
+
+                LineEdit {
+                    width: 86px;
+                    height: 30px;
+                    text: data.quality-text;
+                    horizontal-alignment: center;
+                    accepted(val) => { root.quality-edited(val); }
+                    edited(val) => { root.quality-edited(val); }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: "+";
+                        min-btn-width: 30px;
+                        btn-height: 30px;
+                        clicked => { root.quality-step(1); }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 26px;
+                        border-radius: 5px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent-border;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            Text {
+                                text: data.quality-scale-label;
+                                font-family: Theme.font-ui;
+                                font-size: 12.5px;
+                                font-weight: 700;
+                                color: Theme.accent;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryButton {
+                        text: root.label-reset;
+                        min-btn-width: 60px;
+                        btn-height: 30px;
+                        enabled: data.quality-can-reset;
+                        clicked => { root.quality-reset(); }
+                    }
+                }
+            }
+
+            if root.loading : LineEdit { width: 86px; height: 30px; enabled: false; }
+            if !root.loading && !data.has-numeric-quality && data.priority-options.length == 0 : Text {
+                text: data.quality-fixed-text;
+                font-family: Theme.font-ui;
+                font-size: 13.5px;
+                font-weight: 500;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    visible: !root.loading && data.priority-options.length == 0;
+                    border-radius: 12px;
+                    background: pinned-help ? Theme.accent : (help-touch.has-hover ? Theme.accent-soft : Theme.bg-surface);
+                    border-width: 1.5px;
+                    border-color: (pinned-help || help-touch.has-hover) ? Theme.accent : Theme.text-muted;
+
+                    Text {
+                        text: "?";
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: pinned-help ? Theme.accent-fg : (help-touch.has-hover ? Theme.accent : Theme.text-secondary);
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    help-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pinned-help = !root.pinned-help; }
+                    }
+                }
+            }
+        }
+    }
+
+    // Floating quality help popover (works on both hover and click-to-pin, zero layout shift)
+    if (pinned-help || help-touch.has-hover) && data.quality-help != "" : Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        height: help-box.preferred-height;
+        y: quality-row.y - self.height - 6px;
+        border-radius: 8px;
+        background: Theme.bg-elevated;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000038;
+        drop-shadow-offset-y: 4px;
+
+        help-box := VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+
+            Text {
+                text: data.quality-help;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+            }
+        }
+
+        TouchArea {
+            clicked => { root.pinned-help = false; }
+        }
+    }
+}

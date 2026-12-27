@@ -1,0 +1,1149 @@
+import { ScrollView, Palette } from "std-widgets.slint";
+import {
+    Theme,
+    ThemeCheckBox,
+    ProgressFill,
+    SummaryChip,
+    SegmentedTab,
+    FilterPill,
+    SecondaryButton,
+    PrimaryButton,
+    StatusBadge,
+    SummaryChipsBar,
+    FolderRow,
+    EncodingEditorData
+} from "theme.slint";
+import {
+    UiStrings,
+    SettingsDialog,
+    VideoSettingsDialog,
+    IndividualVideoDialog,
+    OverwriteConfirmDialog,
+    HelpDialog
+} from "dialogs.slint";
+
+export { Palette, Theme, UiStrings, EncodingEditorData, SummaryChip }
+
+export struct VideoRow {
+    working: bool,
+    running: bool,
+    index: int,
+    selected: bool,
+    selectable: bool,
+    completed: bool,
+    existing: bool,
+    name: string,
+    source-info: string,
+    encoder: string,
+    output-name: string,
+    duration: string,
+    original-size: string,
+    converted-size: string,
+    larger: bool,
+    custom-settings: bool,
+    single-settings-label: string,
+    can-edit-single: bool,
+    status-label: string,
+    status-tone: int,
+    report-text: string,
+    missing-text: string,
+    error-text: string,
+}
+
+component SortHeader inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> descending;
+    callback clicked();
+    background: touch.has-hover ? Theme.bg-hover : transparent;
+    border-radius: 4px;
+    Text {
+        text: root.label + (root.selected ? (root.descending ? " ↓" : " ↑") : "");
+        color: root.selected || touch.has-hover ? Theme.accent : Theme.text-secondary;
+        font-size: 12.5px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Samsung Video Metadata Transfer";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1080px;
+    preferred-height: 750px;
+    min-width: 880px;
+    min-height: 620px;
+    background: Theme.bg-canvas;
+    default-font-family: Theme.font-ui;
+
+    // Shared table column widths (used identically by header and rows for pixel-perfect alignment)
+    private property <length> col-check-w: 32px;
+    private property <length> col-arrow-w: 28px;
+    private property <length> col-duration-w: 68px;
+    private property <length> col-orig-size-w: 90px;
+    private property <length> col-conv-size-w: 144px;
+    private property <length> col-single-w: 84px;
+    private property <length> col-status-w: 136px;
+
+    in property <UiStrings> s;
+    in property <bool> busy: false;
+    in property <bool> paused;
+    in property <string> pause-label;
+    callback toggle-pause();
+    in property <bool> compress: false;
+    in property <bool> overwriting: false;
+
+    // Folders
+    in property <string> folder-original-path;
+    in property <bool> folder-original-openable;
+    in property <string> folder-compressed-path;
+    in property <bool> folder-compressed-openable;
+    in property <string> folder-output-path;
+    in property <bool> folder-output-openable;
+    in property <bool> active-output-openable;
+
+    // Video settings summary chips
+    in property <[SummaryChip]> summary-chips;
+    in property <bool> summary-warning: false;
+
+    // Filter bar
+    in property <int> filter: 0;
+    in property <int> count-all: 0;
+    in property <int> count-pending: 0;
+    in property <int> count-completed: 0;
+    in property <int> count-attention: 0;
+
+    // Video table
+    in property <bool> all-selected: false;
+    in property <bool> any-selectable: false;
+    in property <[VideoRow]> videos;
+    in property <int> sort-column;
+    in property <bool> descending;
+    callback sort-videos(int);
+    in property <string> empty-hint;
+
+    // Bottom status / progress / actions
+    in property <bool> show-progress: false;
+    in property <string> time-summary;
+    private property <int> hovered-video: -1;
+    changed filter => { root.hovered-video = -1; }
+    changed sort-column => { root.hovered-video = -1; }
+    changed descending => { root.hovered-video = -1; }
+    private property <string> hovered-info;
+    private property <length> hover-x;
+    private property <length> hover-y;
+    in property <string> progress-summary;
+    in property <string> progress-active;
+    in property <float> file-progress;
+    in property <float> progress-ratio: 0.0;
+    in property <string> progress-percent: "0.0%";
+    in property <string> error-text;
+    in property <string> selection-summary;
+    in property <bool> can-start: false;
+
+    // Modal visibility
+    in-out property <bool> settings-open: false;
+    in-out property <bool> video-settings-open: false;
+    in-out property <bool> individual-open: false;
+    in-out property <bool> overwrite-confirm-open: false;
+    in-out property <bool> help-open: false;
+
+    // Settings dialog props
+    in property <[string]> language-options;
+    in property <int> language-index: 0;
+    in property <[string]> theme-options;
+    in property <string> accent-label;
+    in property <[string]> accent-options;
+    in property <int> accent-index;
+    in property <int> theme-index: 0;
+    in property <string> cli-status;
+    in property <string> cli-path;
+    in property <string> cli-error;
+    in property <bool> cli-loading: false;
+    in property <bool> save-enabled: true;
+    in property <bool> confirm-removal: false;
+    in property <bool> removed-settings: false;
+    in property <string> settings-error;
+
+    // Video settings dialog props
+    in property <bool> has-catalog: false;
+    in property <bool> has-job: false;
+    in property <[string]> preset-options;
+    in property <int> preset-index: 0;
+    in property <EncodingEditorData> batch-editor;
+    in property <int> naming-mode: 0;
+    in-out property <string> custom-suffix;
+    in property <bool> suffix-valid: true;
+
+    // Individual dialog props
+    in property <string> individual-name;
+    in property <EncodingEditorData> individual-editor;
+    in property <string> individual-preview;
+    in property <bool> individual-has-overrides: false;
+
+    // Overwrite confirm dialog props
+    in property <string> overwrite-count-text;
+    in property <string> overwrite-folder-path;
+
+    // Callbacks
+    callback set-mode(bool);
+    callback browse-folder(int);
+    callback open-folder(int);
+    callback open-video-settings();
+    callback open-settings();
+    callback open-help();
+    callback set-filter(int);
+    callback toggle-select-all(bool);
+    callback toggle-video(int, bool);
+    callback edit-video(int);
+    callback rescan();
+    callback open-active-output();
+    callback start-or-cancel();
+
+    // Settings dialog callbacks
+    callback language-selected(int);
+    callback accent-selected(int);
+    callback theme-selected(int);
+    callback browse-cli();
+    callback reload-cli();
+    callback toggle-save(bool);
+    callback request-remove-settings();
+    callback confirm-remove-settings();
+    callback cancel-remove-settings();
+    callback close-settings();
+
+    // Video settings dialog callbacks
+    callback preset-selected(int);
+    callback batch-format-selected(int);
+    callback batch-encoder-selected(int, bool);
+    callback batch-height-selected(int);
+    callback batch-fps-selected(int);
+    callback quality-priority-selected(int);
+    callback batch-quality-step(int);
+    callback batch-quality-edited(string);
+    callback batch-quality-reset();
+    callback set-overwrite(bool);
+    callback set-naming(int);
+    callback custom-suffix-edited(string);
+    callback close-video-settings();
+
+    // Individual dialog callbacks
+    callback individual-format-selected(int);
+    callback individual-encoder-selected(int, bool);
+    callback individual-height-selected(int);
+    callback individual-fps-selected(int);
+    callback individual-quality-step(int);
+    callback individual-quality-edited(string);
+    callback individual-quality-reset();
+    callback individual-reset-all();
+    callback close-individual();
+
+    // Overwrite dialog callbacks
+    callback confirm-overwrite();
+    callback cancel-overwrite();
+
+    // Internal event-loop wakeup callback for background worker events
+    callback poll-events();
+
+    public function set-theme-mode(mode: int) {
+
+        if (mode == 1) {
+            Palette.color-scheme = ColorScheme.light;
+        } else if (mode == 2) {
+            Palette.color-scheme = ColorScheme.dark;
+        } else {
+            Palette.color-scheme = ColorScheme.unknown;
+        }
+    }
+
+    // Main layout
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top Panel
+        Rectangle {
+            background: Theme.bg-surface;
+
+            VerticalLayout {
+                padding-top: 12px;
+                padding-bottom: 12px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+
+                // Header row
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 30px;
+
+                    Image {
+                        source: @image-url("../assets/icon.png");
+                        width: 26px;
+                        height: 26px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: "Samsung Video Metadata Transfer";
+                        font-family: Theme.font-ui;
+                        font-size: 16.5px;
+                        font-weight: 700;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+
+                    SecondaryButton {
+                        text: s.settings-btn;
+                        enabled: !root.busy;
+                        min-btn-width: 84px;
+                        btn-height: 28px;
+                        clicked => { root.open-settings(); }
+                    }
+
+                    SecondaryButton {
+                        text: s.help-btn;
+                        min-btn-width: 104px;
+                        btn-height: 28px;
+                        clicked => { root.open-help(); }
+                    }
+                }
+
+                // Mode switcher
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: Theme.bg-subtle;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 4px;
+
+                            SegmentedTab {
+                                text: s.mode-compress;
+                                active: root.compress;
+                                enabled: !root.busy;
+                                clicked => { root.set-mode(true); }
+                            }
+
+                            SegmentedTab {
+                                text: s.mode-copy;
+                                active: !root.compress;
+                                enabled: !root.busy;
+                                clicked => { root.set-mode(false); }
+                            }
+                        }
+                    }
+                }
+
+                // Folder pickers
+                FolderRow {
+                    label: s.folder-original;
+                    path-text: root.folder-original-path;
+                    placeholder: s.folder-placeholder;
+                    browse-label: s.browse-btn;
+                    open-label: s.open-btn;
+                    enabled: !root.busy;
+                    can-open: root.folder-original-openable;
+                    browse => { root.browse-folder(0); }
+                    open => { root.open-folder(0); }
+                }
+
+                if !root.compress : FolderRow {
+                    label: s.folder-compressed;
+                    path-text: root.folder-compressed-path;
+                    placeholder: s.folder-placeholder;
+                    browse-label: s.browse-btn;
+                    open-label: s.open-btn;
+                    enabled: !root.busy;
+                    can-open: root.folder-compressed-openable;
+                    browse => { root.browse-folder(1); }
+                    open => { root.open-folder(1); }
+                }
+
+                if !root.overwriting : FolderRow {
+                    label: s.folder-output;
+                    path-text: root.folder-output-path;
+                    placeholder: s.folder-placeholder;
+                    browse-label: s.browse-btn;
+                    open-label: s.open-btn;
+                    enabled: !root.busy;
+                    can-open: root.folder-output-openable;
+                    browse => { root.browse-folder(2); }
+                    open => { root.open-folder(2); }
+                }
+
+                // Video settings bar with structured chips
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 36px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        SecondaryButton {
+                            text: s.video-settings-btn;
+                            enabled: !root.busy;
+                            min-btn-width: 112px;
+                            btn-height: 34px;
+                            clicked => { root.open-video-settings(); }
+                        }
+                    }
+
+                    SummaryChipsBar {
+                        horizontal-stretch: 1;
+                        chips: root.summary-chips;
+                        warning: root.summary-warning;
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // Central Video List Area
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-canvas;
+
+            VerticalLayout {
+                padding-top: 12px;
+                padding-bottom: 10px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+
+                // Filter bar
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    FilterPill {
+                        text: s.filter-all;
+                        count: root.count-all;
+                        active: root.filter == 0;
+                        clicked => { root.set-filter(0); }
+                    }
+                    FilterPill {
+                        text: s.filter-pending;
+                        count: root.count-pending;
+                        active: root.filter == 1;
+                        clicked => { root.set-filter(1); }
+                    }
+                    FilterPill {
+                        text: s.filter-completed;
+                        count: root.count-completed;
+                        active: root.filter == 2;
+                        clicked => { root.set-filter(2); }
+                    }
+                    FilterPill {
+                        text: s.filter-attention;
+                        count: root.count-attention;
+                        active: root.filter == 3;
+                        clicked => { root.set-filter(3); }
+                    }
+                }
+
+                // Table Container Card
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px;
+                    background: Theme.bg-surface;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    VerticalLayout {
+                        spacing: 0px;
+
+                        // Table header — width synced to list-scroll.visible-width for exact column alignment
+                        Rectangle {
+                            height: 36px;
+                            background: Theme.bg-subtle;
+
+                            HorizontalLayout {
+                                x: 0px;
+                                y: 0px;
+                                width: list-scroll.visible-width;
+                                height: parent.height;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    width: root.col-check-w;
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        ThemeCheckBox {
+                                            checked: root.all-selected;
+                                            enabled: !root.busy && root.any-selectable;
+                                            toggled => { root.toggle-select-all(self.checked); }
+                                        }
+                                    }
+                                }
+
+                                SortHeader {
+                                    horizontal-stretch: 1;
+                                    label: s.col-original-name;
+                                    selected: root.sort-column == 0;
+                                    descending: root.descending;
+                                    clicked => { root.sort-videos(0); }
+                                }
+
+                                Text {
+                                    width: root.col-arrow-w;
+                                    text: "→";
+                                    font-family: Theme.font-ui;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.text-muted;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: s.col-output-name;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                SortHeader {
+                                    width: root.col-duration-w;
+                                    label: s.col-duration;
+                                    selected: root.sort-column == 2;
+                                    descending: root.descending;
+                                    clicked => { root.sort-videos(2); }
+                                }
+
+                                SortHeader {
+                                    width: root.col-orig-size-w;
+                                    label: s.col-original-size;
+                                    selected: root.sort-column == 1;
+                                    descending: root.descending;
+                                    clicked => { root.sort-videos(1); }
+                                }
+
+                                Text {
+                                    width: root.col-conv-size-w;
+                                    text: s.col-converted-size;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                if root.compress : Text {
+                                    width: root.col-single-w;
+                                    text: s.col-single-settings;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    width: root.col-status-w;
+                                    text: s.col-status;
+                                    font-family: Theme.font-ui;
+                                    font-size: 12.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        // Table body
+                        list-scroll := ScrollView {
+                            vertical-stretch: 1;
+
+                            VerticalLayout {
+                                width: list-scroll.visible-width;
+                                alignment: start;
+                                spacing: 0px;
+
+                                for row in root.videos : Rectangle {
+                                    background: row-touch.has-hover ? Theme.bg-subtle : transparent;
+
+                                    row-touch := TouchArea {}
+
+                                    VerticalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
+                                        spacing: 4px;
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            min-height: 32px;
+
+                                            VerticalLayout {
+                                                width: root.col-check-w;
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    if row.completed : Rectangle {
+                                                        width: 20px;
+                                                        height: 20px;
+                                                        border-radius: 10px;
+                                                        background: Theme.accent;
+                                                        accessible-role: image;
+                                                        accessible-label: row.status-label;
+                                                        Path {
+                                                            width: 12px;
+                                                            height: 10px;
+                                                            stroke: Theme.accent-fg;
+                                                            stroke-width: 2px;
+                                                            MoveTo { x: 0; y: 5; }
+                                                            LineTo { x: 4; y: 9; }
+                                                            LineTo { x: 12; y: 1; }
+                                                        }
+                                                    }
+                                                    if row.existing : Rectangle {
+                                                        width: 16px;
+                                                        height: 20px;
+                                                        border-radius: 3px;
+                                                        background: Theme.bg-surface;
+                                                        border-width: 1.5px;
+                                                        border-color: Theme.text-secondary;
+                                                        accessible-role: image;
+                                                        accessible-label: row.status-label;
+                                                        VerticalLayout {
+                                                            padding: 4px;
+                                                            spacing: 3px;
+                                                            alignment: center;
+                                                            Rectangle { height: 1.5px; background: Theme.text-secondary; }
+                                                            Rectangle { height: 1.5px; background: Theme.text-secondary; }
+                                                            Rectangle { height: 1.5px; background: Theme.text-secondary; }
+                                                        }
+                                                    }
+                                                    if !row.completed && !row.existing : ThemeCheckBox {
+                                                        checked: row.selected;
+                                                        enabled: !root.busy && row.selectable;
+                                                        toggled => { root.toggle-video(row.index, self.checked); }
+                                                    }
+                                                }
+                                            }
+
+                                            // Original filename (selectable for copy)
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                filename := Rectangle {
+                                                    height: 22px;
+                                                    clip: true;
+                                                    filename-text := TextInput {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        text: row.name;
+                                                        read-only: true;
+                                                        single-line: true;
+                                                        font-family: Theme.font-ui;
+                                                        font-size: 13.5px;
+                                                        font-weight: 500;
+                                                        color: Theme.text-primary;
+                                                        selection-background-color: Theme.accent;
+                                                        selection-foreground-color: Theme.accent-fg;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    hover := TouchArea {
+                                                        mouse-cursor: text;
+                                                        clicked => {
+                                                            filename-text.focus();
+                                                            filename-text.select-all();
+                                                        }
+                                                        changed has-hover => {
+                                                            if self.has-hover {
+                                                                root.hovered-video = row.index;
+                                                                root.hovered-info = row.source-info;
+                                                                root.hover-x = filename.absolute-position.x;
+                                                                root.hover-y = filename.absolute-position.y;
+                                                            } else if root.hovered-video == row.index {
+                                                                root.hovered-video = -1;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Direction arrow
+                                            Text {
+                                                width: root.col-arrow-w;
+                                                text: "→";
+                                                font-family: Theme.font-ui;
+                                                font-size: 14px;
+                                                font-weight: 700;
+                                                color: Theme.accent;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+
+                                            // Output filename (selectable for copy)
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                Rectangle {
+                                                    height: 22px;
+                                                    clip: true;
+                                                    TextInput {
+                                                        width: parent.width;
+                                                        height: parent.height;
+                                                        text: row.output-name;
+                                                        read-only: true;
+                                                        single-line: true;
+                                                        font-family: Theme.font-ui;
+                                                        font-size: 13px;
+                                                        color: Theme.text-secondary;
+                                                        selection-background-color: Theme.accent;
+                                                        selection-foreground-color: Theme.accent-fg;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                width: root.col-duration-w;
+                                                text: row.duration;
+                                                font-family: Theme.font-ui;
+                                                font-size: 13px;
+                                                color: Theme.text-secondary;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                width: root.col-orig-size-w;
+                                                text: row.original-size;
+                                                font-family: Theme.font-ui;
+                                                font-size: 13px;
+                                                color: Theme.text-primary;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            Text {
+                                                width: root.col-conv-size-w;
+                                                text: row.converted-size;
+                                                font-family: Theme.font-ui;
+                                                font-size: 13px;
+                                                color: row.larger ? Theme.danger : Theme.text-primary;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+
+                                            if root.compress : VerticalLayout {
+                                                width: root.col-single-w;
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    SecondaryButton {
+                                                        text: row.single-settings-label;
+                                                        highlighted: row.custom-settings;
+                                                        enabled: !root.busy && row.can-edit-single;
+                                                        min-btn-width: 72px;
+                                                        btn-height: 28px;
+                                                        clicked => { root.edit-video(row.index); }
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                width: root.col-status-w;
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    StatusBadge {
+                                                        text: row.status-label;
+                                                        tone: row.status-tone;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.compress && row.encoder != "" : Text {
+                                            text: s.label-encoder + "  " + row.encoder;
+                                            color: Theme.accent;
+                                            font-size: 12px;
+                                            horizontal-alignment: left;
+                                        }
+                                        if row.working : HorizontalLayout {
+                                            spacing: 10px;
+                                            height: 18px;
+                                            Rectangle {
+                                                horizontal-stretch: 1;
+                                                min-width: 80px;
+                                                height: 100%;
+                                                Rectangle {
+                                                    width: parent.width;
+                                                    height: 8px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 4px;
+                                                    background: Theme.accent-border;
+                                                    clip: true;
+                                                    ProgressFill {
+                                                        track-width: parent.width;
+                                                        ratio: root.file-progress;
+                                                        running: row.running;
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                width: 60px;
+                                                height: 100%;
+                                                horizontal-alignment: right;
+                                                color: Theme.text-secondary;
+                                                font-size: 12px;
+                                                vertical-alignment: center;
+                                                text: (round(root.file-progress * 1000) / 10) + "%";
+                                            }
+                                        }
+                                        if row.report-text != "" : HorizontalLayout {
+                                            padding-left: 40px;
+                                            Text {
+                                                text: row.report-text;
+                                                font-family: Theme.font-ui;
+                                                font-size: 12px;
+                                                color: Theme.text-secondary;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        if row.missing-text != "" : HorizontalLayout {
+                                            padding-left: 40px;
+                                            Text {
+                                                text: row.missing-text;
+                                                font-family: Theme.font-ui;
+                                                font-size: 12px;
+                                                color: Theme.text-secondary;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+
+                                        if row.error-text != "" : HorizontalLayout {
+                                            padding-left: 40px;
+                                            Text {
+                                                text: row.error-text;
+                                                font-family: Theme.font-ui;
+                                                font-size: 12px;
+                                                color: Theme.danger;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        y: parent.height - 1px;
+                                        height: 1px;
+                                        width: parent.width;
+                                        background: Theme.border;
+                                    }
+                                }
+
+                                if root.videos.length == 0 && root.empty-hint != "" : VerticalLayout {
+                                    padding: 28px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.empty-hint;
+                                        font-family: Theme.font-ui;
+                                        font-size: 14px;
+                                        color: Theme.text-muted;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // Bottom Action & Progress Bar
+        Rectangle {
+            background: Theme.bg-surface;
+
+            VerticalLayout {
+                padding-top: 12px;
+                padding-bottom: 14px;
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 8px;
+
+                if root.show-progress : VerticalLayout {
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.progress-summary;
+                            horizontal-stretch: 1;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            overflow: elide;
+                        }
+                        if root.compress : Text {
+                            text: root.time-summary;
+                            font-size: 13px;
+                            color: Theme.accent;
+                            font-weight: 600;
+                        }
+                    }
+
+                    if root.progress-active != "" : Text {
+                        text: root.progress-active;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        height: 22px;
+                        border-radius: 11px;
+                        background: Theme.bg-subtle;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+
+                        ProgressFill {
+                            track-width: parent.width;
+                            ratio: root.progress-ratio;
+                            running: root.busy && !root.paused;
+                        }
+
+                        Text {
+                            text: root.progress-percent;
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            color: root.progress-ratio > 0.5 ? Theme.accent-fg : Theme.text-primary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if !root.show-progress && root.error-text != "" : Rectangle {
+                    border-radius: 6px;
+                    background: Theme.danger-soft;
+                    border-width: 1px;
+                    border-color: Theme.danger-border;
+                    HorizontalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: root.error-text;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.danger;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 36px;
+
+                    SecondaryButton {
+                        text: s.rescan-btn;
+                        enabled: !root.busy;
+                        min-btn-width: 90px;
+                        btn-height: 34px;
+                        clicked => { root.rescan(); }
+                    }
+
+                    SecondaryButton {
+                        text: s.open-output-btn;
+                        enabled: root.active-output-openable;
+                        min-btn-width: 128px;
+                        btn-height: 34px;
+                        clicked => { root.open-active-output(); }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    if !root.busy : Text {
+                        text: root.selection-summary;
+                        font-family: Theme.font-ui;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+
+                    if root.busy && root.compress : SecondaryButton {
+                        text: root.pause-label;
+                        highlighted: root.paused;
+                        min-btn-width: 92px;
+                        btn-height: 34px;
+                        clicked => { root.toggle-pause(); }
+                    }
+                    PrimaryButton {
+                        text: root.busy ? s.cancel-btn : s.start-btn;
+                        danger: root.busy;
+                        enabled: root.busy || root.can-start;
+                        min-btn-width: 118px;
+                        btn-height: 34px;
+                        clicked => { root.start-or-cancel(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.hovered-video >= 0 : Rectangle {
+        width: 360px;
+        height: details.preferred-height + 24px;
+        x: min(root.hover-x, root.width - self.width - 12px);
+        y: root.hover-y + 30px + self.height < root.height
+            ? root.hover-y + 30px : root.hover-y - self.height - 8px;
+        background: Theme.bg-elevated;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.accent-border;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000044;
+        VerticalLayout {
+            padding: 12px;
+            details := Text {
+                text: root.hovered-info;
+                vertical-alignment: center;
+                color: Theme.text-primary;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // Modal overlays
+    if root.settings-open : SettingsDialog {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+        language-options: root.language-options;
+        language-index: root.language-index;
+        theme-options: root.theme-options;
+        theme-index: root.theme-index;
+        accent-label: root.accent-label;
+        accent-options: root.accent-options;
+        accent-index: root.accent-index;
+        accent-selected(i) => { root.accent-selected(i); }
+        cli-status: root.cli-status;
+        cli-path: root.cli-path;
+        cli-error: root.cli-error;
+        cli-loading: root.cli-loading;
+        save-enabled: root.save-enabled;
+        confirm-removal: root.confirm-removal;
+        removed-settings: root.removed-settings;
+        settings-error: root.settings-error;
+        language-selected(i) => { root.language-selected(i); }
+        theme-selected(i) => { root.theme-selected(i); }
+        browse-cli => { root.browse-cli(); }
+        reload-cli => { root.reload-cli(); }
+        toggle-save(v) => { root.toggle-save(v); }
+        request-remove-settings => { root.request-remove-settings(); }
+        confirm-remove-settings => { root.confirm-remove-settings(); }
+        cancel-remove-settings => { root.cancel-remove-settings(); }
+        close => { root.close-settings(); }
+    }
+
+    if root.video-settings-open : VideoSettingsDialog {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+        compress: root.compress;
+        overwrite: root.overwriting;
+        cli-loading: root.cli-loading;
+        has-catalog: root.has-catalog;
+        has-job: root.has-job;
+        cli-error: root.cli-error;
+        preset-options: root.preset-options;
+        preset-index: root.preset-index;
+        editor: root.batch-editor;
+        naming-mode: root.naming-mode;
+        custom-suffix <=> root.custom-suffix;
+        suffix-valid: root.suffix-valid;
+        settings-error: root.settings-error;
+        preset-selected(i) => { root.preset-selected(i); }
+        format-selected(i) => { root.batch-format-selected(i); }
+        encoder-selected(i, device) => { root.batch-encoder-selected(i, device); }
+        height-selected(i) => { root.batch-height-selected(i); }
+        fps-selected(i) => { root.batch-fps-selected(i); }
+        priority-selected(i) => { root.quality-priority-selected(i); }
+        quality-step(d) => { root.batch-quality-step(d); }
+        quality-edited(v) => { root.batch-quality-edited(v); }
+        quality-reset => { root.batch-quality-reset(); }
+        set-overwrite(v) => { root.set-overwrite(v); }
+        set-naming(m) => { root.set-naming(m); }
+        custom-suffix-edited(v) => { root.custom-suffix-edited(v); }
+        close => { root.close-video-settings(); }
+    }
+
+    if root.individual-open : IndividualVideoDialog {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+        video-name: root.individual-name;
+        editor: root.individual-editor;
+        preview-text: root.individual-preview;
+        has-overrides: root.individual-has-overrides;
+        format-selected(i) => { root.individual-format-selected(i); }
+        encoder-selected(i, device) => { root.individual-encoder-selected(i, device); }
+        height-selected(i) => { root.individual-height-selected(i); }
+        fps-selected(i) => { root.individual-fps-selected(i); }
+        quality-step(d) => { root.individual-quality-step(d); }
+        quality-edited(v) => { root.individual-quality-edited(v); }
+        quality-reset => { root.individual-quality-reset(); }
+        reset-all => { root.individual-reset-all(); }
+        close => { root.close-individual(); }
+    }
+
+    if root.overwrite-confirm-open : OverwriteConfirmDialog {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+        count-text: root.overwrite-count-text;
+        folder-path: root.overwrite-folder-path;
+        confirm => { root.confirm-overwrite(); }
+        cancel => { root.cancel-overwrite(); }
+    }
+
+    if root.help-open : HelpDialog {
+        width: 100%;
+        height: 100%;
+        s: root.s;
+        close => { root.help-open = false; }
+    }
+}
