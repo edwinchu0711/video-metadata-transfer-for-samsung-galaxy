@@ -4,9 +4,16 @@
 
 **本專案由 Edwin Chu 獨立開發，與 Samsung Electronics 無隸屬關係，未獲 Samsung 授權或背書。** Samsung 和 Galaxy 名稱僅用於說明相容裝置。相關商標歸各自權利人所有。
 
-## 下載 Windows 版
+## 下載 Windows x64 版 v2.0.0
 
-從 [GitHub Releases](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/latest) 下載 `VideoMetadataTransfer-v2.0.0-windows-x64.zip`，解壓縮後雙擊 `SamsungVideoMetadataTransfer.exe`。可用同一頁的 `SHA256SUMS.txt` 核對下載檔案。
+[直接下載 EXE](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/SamsungVideoMetadataTransfer-v2.0.0-windows-x64.exe) · [下載 ZIP](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/VideoMetadataTransfer-v2.0.0-windows-x64.zip) · [ZIP 的 SHA-256 檢查碼](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/SHA256SUMS.txt)
+
+- **EXE** 下載後雙擊即可執行，無需安裝或解壓縮。
+- **ZIP** 包含相同的主程式、使用說明和授權文件。解壓縮後雙擊 `SamsungVideoMetadataTransfer.exe`。
+
+兩種版本都能直接複製 MP4 拍攝資訊。壓縮影片需另行安裝 HandBrakeCLI。
+
+[查看最新版本與更新說明](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/latest)
 
 ## 使用方式
 
