@@ -302,7 +302,10 @@ pub fn start(
                     &pause,
                     move |p| {
                         let _ = progress_sender.send(Event::Progress(p));
-                        progress_notify();
+                        // The UI samples encoding progress once per second.
+                        if !matches!(p, Progress::Encoding(_)) {
+                            progress_notify();
+                        }
                     },
                 )
             } else if overwrite {

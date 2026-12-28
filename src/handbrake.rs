@@ -9,17 +9,33 @@ use std::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tuning {
+    pub encoder: String,
+    pub preset: Option<String>,
+    pub tune: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     pub format: Option<String>,
     pub encoder: Option<String>,
     pub height: Option<u32>,
     pub fps: Option<String>,
     pub quality: Option<f32>,
+    pub tuning: Tuning,
 }
 
 impl Options {
     pub fn overlay(&self, individual: &Self) -> Self {
+        let mut tuning = individual.tuning.clone();
+        if tuning.encoder.is_empty() {
+            tuning = self.tuning.clone();
+        } else if tuning.encoder == self.tuning.encoder {
+            tuning.preset = tuning.preset.or_else(|| self.tuning.preset.clone());
+            tuning.tune = tuning.tune.or_else(|| self.tuning.tune.clone());
+        }
         Self {
+            tuning,
             format: individual.format.clone().or_else(|| self.format.clone()),
             encoder: individual.encoder.clone().or_else(|| self.encoder.clone()),
             height: individual.height.or(self.height),
@@ -35,12 +51,14 @@ impl Options {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QualityPriority {
-    HighestQuality,
-    Quality,
+    SmallestSize,
+    SmallerSize,
+    Size,
     #[default]
     Balanced,
-    Size,
-    SmallestSize,
+    Quality,
+    HigherQuality,
+    HighestQuality,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +73,8 @@ pub struct Preset {
     pub height: u32,
     pub fps: String,
     pub quality: f32,
+    pub encoder_preset: Option<String>,
+    pub encoder_tune: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -72,17 +92,97 @@ pub enum Progress {
     Verifying,
 }
 
-pub fn discover(saved: Option<&Path>) -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .map(|path| path.with_file_name("HandBrakeCLI.exe"));
-    let paths = std::env::var_os("PATH").unwrap_or_default();
-    saved
-        .map(Path::to_owned)
+const CLI_NAME: &str = "HandBrakeCLI.exe";
+
+#[cfg(windows)]
+fn registry_paths() -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    };
+
+    // Read the current values even if the process inherited PATH before installation.
+    let mut paths = Vec::new();
+    let mut buffer = vec![0u16; 32768];
+    let value: Vec<u16> = "Path\0".encode_utf16().collect();
+    for (root, key) in [
+        (HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        (HKEY_CURRENT_USER, "Environment"),
+    ] {
+        let key: Vec<u16> = key.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut bytes = (buffer.len() * size_of::<u16>()) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                root, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut bytes,
+            )
+        };
+        if status == 0 {
+            let length = (bytes as usize / size_of::<u16>()).saturating_sub(1);
+            let path = std::ffi::OsString::from_wide(&buffer[..length]);
+            paths.extend(std::env::split_paths(&path));
+        }
+    }
+    paths
+}
+
+#[cfg(windows)]
+fn installation_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let roots: Vec<_> = ["LOCALAPPDATA", "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
         .into_iter()
-        .chain(beside)
-        .chain(std::env::split_paths(&paths).map(|dir| dir.join("HandBrakeCLI.exe")))
-        .find(|path| path.is_file())
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+    for root in &roots {
+        paths.push(root.join(r"Microsoft\WinGet\Links"));
+        paths.push(root.join("HandBrake"));
+    }
+    for root in roots {
+        let packages = root.join(r"Microsoft\WinGet\Packages");
+        if let Ok(entries) = std::fs::read_dir(packages) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.starts_with("handbrake.handbrake.cli_") {
+                    paths.push(entry.path());
+                }
+            }
+        }
+    }
+    paths
+}
+
+pub fn discover(saved: Option<&Path>) -> Result<Option<PathBuf>> {
+    let mut candidates = Vec::new();
+    candidates.extend(saved.map(Path::to_owned));
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.push(exe.with_file_name(CLI_NAME));
+    }
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&paths);
+    #[cfg(windows)]
+    let dirs = dirs
+        .chain(registry_paths())
+        .chain(std::iter::once_with(installation_paths).flatten());
+    let from_dirs = dirs.filter(|dir| dir.is_absolute()).map(|dir| dir.join(CLI_NAME));
+
+    let mut access_error = None;
+    for path in candidates.into_iter().chain(from_dirs) {
+        match path.metadata() {
+            Ok(info) if info.is_file() => return Ok(Some(path)),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                access_error.get_or_insert_with(|| {
+                    anyhow::anyhow!("無法存取 {}：{}", path.display(), error)
+                });
+            }
+        }
+    }
+    match access_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
 }
 
 fn command(cli: &Path) -> Command {
@@ -97,14 +197,18 @@ fn command(cli: &Path) -> Command {
 }
 
 fn query(cli: &Path, args: &[&str]) -> Result<String> {
-    let output = command(cli).args(args).output().context("HandBrakeCLI")?;
+    let output = command(cli)
+        .args(args)
+        .output()
+        .map_err(|error| anyhow::anyhow!("無法執行 {}：{}", cli.display(), error))?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     ensure!(
-        output.status.success() || args == ["--preset-list"],
+        output.status.success() || args == ["--preset-list"]
+            || matches!(args.first().copied(), Some("--encoder-preset-list" | "--encoder-tune-list")),
         "{text}"
     );
     Ok(text)
@@ -145,6 +249,132 @@ fn graphics_devices() -> (bool, bool) {
         }
     }
     (intel_discrete, amd_integrated && !amd_discrete)
+}
+
+#[derive(Clone, Default)]
+pub struct EncoderChoices {
+    pub presets: Vec<String>,
+    pub tunes: Vec<String>,
+}
+
+impl EncoderChoices {
+    fn parse(text: &str, name: &str) -> Result<Vec<String>> {
+        let heading = format!("Available --encoder-{name} values for ");
+        let mut lines = text.lines();
+        ensure!(lines.any(|line| line.starts_with(&heading)), "無法讀取編碼選項");
+        Ok(lines
+            .map_while(|line| line.strip_prefix("    "))
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "Option not supported by encoder")
+            .map(str::to_owned)
+            .collect())
+    }
+
+    pub fn load(cli: &Path, encoder: &str) -> Result<Self> {
+        let presets = query(cli, &["--encoder-preset-list", encoder])?;
+        let tunes = query(cli, &["--encoder-tune-list", encoder])?;
+        Ok(Self {
+            presets: Self::parse(&presets, "preset")?,
+            tunes: Self::parse(&tunes, "tune")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tuning_tests {
+    use super::*;
+
+    #[test]
+    fn encoder_lists_ignore_diagnostics_and_unsupported_options() {
+        let text = "diagnostic\nAvailable --encoder-preset values for 'qsv_h265' encoder:\n    speed\n    balanced\n    quality\nHandBrake has exited.\n";
+        assert_eq!(EncoderChoices::parse(text, "preset").unwrap(), ["speed", "balanced", "quality"]);
+        let unsupported = "Available --encoder-tune values for 'qsv_h265' encoder:\n    Option not supported by encoder\n";
+        assert!(EncoderChoices::parse(unsupported, "tune").unwrap().is_empty());
+        assert!(EncoderChoices::parse("unknown option", "tune").is_err());
+    }
+
+    #[test]
+    fn automatic_presets_match_encoder_and_allow_explicit_selection() {
+        let mut job = Job {
+            cli: PathBuf::new(),
+            preset: Preset::automatic(),
+            options: Options::default(),
+        };
+        let preset_arg = |job: &Job| {
+            let command = job.command(Path::new("in.mp4"), Path::new("out.mp4"));
+            let mut args = command.get_args();
+            args.find(|arg| *arg == "--encoder-preset")?;
+            args.next().map(|arg| arg.to_string_lossy().into_owned())
+        };
+        for (encoder, expected) in [
+            ("qsv_h265_10bit", "quality"), ("qsv_av1", "quality"),
+            ("vce_h264", "quality"), ("nvenc_h265", "slow"),
+            ("x264", "slow"), ("x265_10bit", "slow"),
+            ("VP9_10bit", "slow"), ("VP8", "slow"), ("svt_av1_10bit", "4"),
+        ] {
+            job.preset.encoder = encoder.into();
+            assert_eq!(job.default_encoder_preset(), Some(expected));
+            assert_eq!(preset_arg(&job).as_deref(), Some(expected));
+        }
+        job.options.encoder = Some("qsv_h265".into());
+        assert_eq!(preset_arg(&job).as_deref(), Some("quality"));
+        job.options.tuning = Tuning {
+            encoder: "qsv_h265".into(),
+            preset: Some("balanced".into()),
+            tune: None,
+        };
+        assert_eq!(preset_arg(&job).as_deref(), Some("balanced"));
+        job.options.encoder = Some("mf_h265".into());
+        assert_eq!(preset_arg(&job), None);
+        job = Job { preset: Preset::original(), options: Options::default(), ..job };
+        assert_eq!(preset_arg(&job), None);
+    }
+
+    #[test]
+    fn cli_applies_only_matching_overrides_and_preserves_named_defaults() {
+        let mut job = Job {
+            cli: PathBuf::from("HandBrakeCLI.exe"),
+            preset: Preset::automatic(),
+            options: Options::default(),
+        };
+        job.preset.encoder = "qsv_h265_10bit".into();
+        job.options.tuning = Tuning {
+            encoder: job.preset.encoder.clone(),
+            preset: Some("quality".into()),
+            tune: None,
+        };
+        let args = |job: &Job| {
+            job.command(Path::new("in.mp4"), Path::new("out.mp4"))
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(args(&job).windows(2).any(|pair| pair == ["--encoder-preset", "quality"]));
+        let single = Options {
+            encoder: Some("x265_10bit".into()),
+            ..Default::default()
+        };
+        job.options = job.options.overlay(&single);
+        assert!(args(&job).windows(2).any(|pair| pair == ["--encoder-preset", "slow"]));
+        assert!(!args(&job).iter().any(|arg| arg == "quality"));
+        job.preset.automatic = false;
+        job.preset.name = "Test preset".into();
+        job.preset.encoder = "x265_10bit".into();
+        job.options = Options::default();
+        assert!(!args(&job).iter().any(|arg| arg.starts_with("--encoder-preset") || arg.starts_with("--encoder-tune")));
+        job.options.tuning = Tuning {
+            encoder: job.preset.encoder.clone(),
+            preset: Some("slow".into()),
+            tune: Some("grain".into()),
+        };
+        let mut single = Options::default();
+        single.tuning.encoder = job.preset.encoder.clone();
+        single.tuning.tune = Some("none".into());
+        job.options = job.options.overlay(&single);
+        let command = args(&job);
+        assert!(command.windows(2).any(|pair| pair == ["--encoder-preset", "slow"]));
+        assert!(command.windows(2).any(|pair| pair == ["--encoder-tune", "none"]));
+    }
 }
 
 pub struct Catalog {
@@ -205,8 +435,13 @@ impl Catalog {
 }
 
 impl Preset {
+    fn system_detected(&self) -> bool {
+        // The individual editor uses numeric quality for an already detected video.
+        self.automatic || self.automatic_resolution.is_some()
+    }
+
     pub fn automatic() -> Self {
-        Self { automatic: true, quality: 22., ..Self::original() }
+        Self { automatic: true, quality: 18., ..Self::original() }
     }
 
     pub fn original() -> Self {
@@ -220,6 +455,8 @@ impl Preset {
             height: 0,
             fps: "auto".into(),
             quality: 0.,
+            encoder_preset: None,
+            encoder_tune: None,
         }
     }
 
@@ -248,6 +485,8 @@ impl Preset {
             height: p["PictureHeight"].as_u64().unwrap_or(0) as u32,
             fps: field("VideoFramerate")?,
             quality: p["VideoQualitySlider"].as_f64().unwrap_or(0.) as f32,
+            encoder_preset: p["VideoPreset"].as_str().filter(|v| !v.is_empty()).map(str::to_owned),
+            encoder_tune: p["VideoTune"].as_str().filter(|v| !v.is_empty()).map(str::to_owned),
         })
     }
 }
@@ -394,23 +633,19 @@ fn automatic_quality(encoder: &str, short_side: u32, priority: QualityPriority) 
         let adjustment = [-2., -1., 0., 1., 2.][tier];
         scale.default + if scale.higher_is_better { -adjustment } else { adjustment }
     };
-    let offset = match priority {
-        QualityPriority::HighestQuality => -2.,
-        QualityPriority::Quality => -1.,
-        QualityPriority::Balanced => 0.,
-        QualityPriority::Size => 1.,
-        QualityPriority::SmallestSize => 2.,
-    };
+    let offset = priority as i32 - QualityPriority::Balanced as i32;
     let distance = if encoder.starts_with("qsv_vp9") { 4. } else { 2. };
-    let direction = if scale.higher_is_better { -1. } else { 1. };
-    (value + offset * distance * direction).clamp(*scale.range.start(), *scale.range.end())
+    let direction = if scale.higher_is_better { 1. } else { -1. };
+    let improvement = 4. + offset as f32 * distance;
+    (value + improvement * direction).clamp(*scale.range.start(), *scale.range.end())
 }
 
 impl Job {
     pub fn quality(&self) -> Option<f32> {
         let scale = quality_scale(self.encoder())?;
         Some(self.options.quality.unwrap_or_else(|| {
-            if let Some(resolution) = self.preset.automatic_resolution {
+            if self.preset.system_detected() {
+                let resolution = self.preset.automatic_resolution.unwrap_or(0);
                 automatic_quality(self.encoder(), resolution, self.preset.priority)
             } else if self.encoder() == self.preset.encoder {
                 self.preset.quality
@@ -436,6 +671,42 @@ impl Job {
             .encoder
             .as_deref()
             .unwrap_or(&self.preset.encoder)
+    }
+
+    pub fn tuning(&self) -> Option<&Tuning> {
+        (self.options.tuning.encoder == self.encoder()).then_some(&self.options.tuning)
+    }
+
+    pub fn default_encoder_preset(&self) -> Option<&str> {
+        let encoder = self.encoder();
+        if self.preset.system_detected() {
+            return match encoder.split('_').next()? {
+                "qsv" | "vce" => Some("quality"),
+                "x264" | "x265" | "nvenc" | "VP8" | "VP9" => Some("slow"),
+                "svt" => Some("4"),
+                _ => None,
+            };
+        }
+        if !self.preset.name.is_empty() && encoder == self.preset.encoder {
+            return self.preset.encoder_preset.as_deref();
+        }
+        if encoder.starts_with("qsv_") {
+            Some("balanced")
+        } else if encoder.starts_with('x') || encoder.starts_with("VP") {
+            Some("medium")
+        } else if encoder.starts_with("svt_") {
+            Some("6")
+        } else {
+            None
+        }
+    }
+
+    pub fn default_encoder_tune(&self) -> Option<&str> {
+        if self.encoder() == self.preset.encoder {
+            self.preset.encoder_tune.as_deref()
+        } else {
+            None
+        }
     }
 
     pub fn validate(&self, catalog: &Catalog) -> Result<()> {
@@ -489,24 +760,22 @@ impl Job {
             let encoder = self.encoder();
             cmd.args(["-e", encoder]);
             if encoder != &self.preset.encoder {
-                let speed = if encoder.starts_with("svt_") {
-                    "6"
-                } else if encoder.starts_with("qsv_") {
-                    "balanced"
-                } else if encoder.starts_with("VP") || encoder.starts_with('x') {
-                    "medium"
-                } else {
-                    "auto"
-                };
-                cmd.args([
-                    "--encoder-preset",
-                    speed,
-                    "--encoder-profile",
-                    "auto",
-                    "--encoder-level",
-                    "auto",
-                ]);
+                cmd.args(["--encoder-profile", "auto", "--encoder-level", "auto"]);
             }
+        }
+        let tuning = self.tuning();
+        let preset = tuning.and_then(|t| t.preset.as_deref()).or_else(|| {
+            if self.preset.system_detected() || self.encoder() != self.preset.encoder {
+                self.default_encoder_preset()
+            } else {
+                None
+            }
+        });
+        if let Some(preset) = preset {
+            cmd.args(["--encoder-preset", preset]);
+        }
+        if let Some(tune) = tuning.and_then(|t| t.tune.as_deref()) {
+            cmd.args(["--encoder-tune", tune]);
         }
         if let Some(height) = self
             .options

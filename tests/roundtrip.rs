@@ -16,7 +16,7 @@ use std::{fs, path::Path, sync::atomic::AtomicBool};
 fn compress_and_transfer() -> anyhow::Result<()> {
     let root = std::env::var("SAMSUNG_TEST_FILES")?;
     let input = Path::new(&root).join("input/20261202_215804.mp4");
-    let cli = handbrake::discover(Some(&std::env::current_dir()?.join("HandBrakeCLI.exe")))
+    let cli = handbrake::discover(Some(&std::env::current_dir()?.join("HandBrakeCLI.exe")))?
         .context("HandBrakeCLI.exe")?;
     let catalog = handbrake::Catalog::load(&cli)?;
     let name = "Fast 1080p30";
@@ -52,7 +52,7 @@ fn compress_and_transfer() -> anyhow::Result<()> {
 fn other_containers() -> anyhow::Result<()> {
     let root = std::env::var("SAMSUNG_TEST_FILES")?;
     let input = Path::new(&root).join("input/20261202_215804.mp4");
-    let cli = handbrake::discover(Some(&std::env::current_dir()?.join("HandBrakeCLI.exe")))
+    let cli = handbrake::discover(Some(&std::env::current_dir()?.join("HandBrakeCLI.exe")))?
         .context("HandBrakeCLI.exe")?;
     let catalog = handbrake::Catalog::load(&cli)?;
     let preset = handbrake::Preset::load(&cli, "Fast 1080p30")?;

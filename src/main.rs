@@ -37,6 +37,73 @@ struct Timeline {
 }
 
 #[derive(Default)]
+struct CompressionStats {
+    count: usize,
+    original_bytes: u64,
+    output_bytes: u64,
+    reduction_sum: f64,
+}
+
+impl CompressionStats {
+    fn record(&mut self, original: Option<u64>, output: u64) {
+        let Some(original) = original.filter(|&bytes| bytes > 0) else { return };
+        if output == 0 {
+            return;
+        }
+        self.count += 1;
+        self.original_bytes += original;
+        self.output_bytes += output;
+        self.reduction_sum += 100. * (1. - output as f64 / original as f64);
+    }
+
+    fn average(&self, lang: Language) -> String {
+        if self.count == 0 {
+            return lang.text("平均壓縮量 —", "Avg. reduction —").into();
+        }
+        let percent = self.reduction_sum / self.count as f64;
+        let label = if percent < 0. {
+            lang.text("平均增加", "Avg. increase")
+        } else {
+            lang.text("平均壓縮量", "Avg. reduction")
+        };
+        format!("{label} {:.1}%", percent.abs())
+    }
+
+    fn summary(&self, lang: Language, completed: usize) -> String {
+        if self.count == 0 {
+            return lang.text("無法取得檔案大小", "File sizes unavailable").into();
+        }
+        let original = format_size(Some(self.original_bytes));
+        let output = format_size(Some(self.output_bytes));
+        let difference = self.original_bytes.abs_diff(self.output_bytes);
+        let change = if difference == 0 {
+            lang.text("總大小相同", "No size change").to_owned()
+        } else {
+            let label = if self.original_bytes > self.output_bytes {
+                lang.text("共節省", "Saved")
+            } else {
+                lang.text("共增加", "Added")
+            };
+            let percent = 100. * difference as f64 / self.original_bytes as f64;
+            format!("{label} {} ({percent:.1}%)", format_size(Some(difference)))
+        };
+        let mut summary = format!(
+            "{} {original}  ·  {} {output}  ·  {change}",
+            lang.text("原片總計", "Originals"),
+            lang.text("成品總計", "Outputs"),
+        );
+        if self.count < completed {
+            summary.push_str(&format!(
+                "  ·  {} {}/{completed}",
+                lang.text("可統計影片", "Files with sizes"),
+                self.count,
+            ));
+        }
+        summary
+    }
+}
+
+#[derive(Default)]
 struct Folders {
     copy: [PathBuf; 3],
     compress: [PathBuf; 3],
@@ -281,6 +348,8 @@ fn vec_model(items: Vec<String>) -> ModelRc<SharedString> {
 }
 
 struct EditorChoices {
+    tuning_encoder: String,
+    tuning: handbrake::EncoderChoices,
     format_values: Vec<String>,
     format_encoders: Vec<Option<String>>,
     encoder_values: Vec<String>,
@@ -313,13 +382,15 @@ fn device_labels(lang: Language) -> [&'static str; 4] {
     ["CPU", lang.text("內顯", "Integrated GPU"), lang.text("獨顯", "Discrete GPU"), lang.text("系統 GPU", "System GPU")]
 }
 
-fn priorities(lang: Language) -> [(QualityPriority, &'static str); 5] {
+fn priorities(lang: Language) -> [(QualityPriority, &'static str); 7] {
     [
-        (QualityPriority::HighestQuality, lang.text("最高畫質", "Best quality")),
-        (QualityPriority::Quality, lang.text("偏重畫質", "Higher quality")),
-        (QualityPriority::Balanced, lang.text("平衡", "Balanced")),
-        (QualityPriority::Size, lang.text("偏重檔案大小", "Smaller file")),
         (QualityPriority::SmallestSize, lang.text("最小檔案", "Smallest file")),
+        (QualityPriority::SmallerSize, lang.text("更小檔案", "Much smaller")),
+        (QualityPriority::Size, lang.text("偏重檔案大小", "Smaller file")),
+        (QualityPriority::Balanced, lang.text("平衡", "Balanced")),
+        (QualityPriority::Quality, lang.text("偏重畫質", "Higher quality")),
+        (QualityPriority::HigherQuality, lang.text("更高畫質", "Very high quality")),
+        (QualityPriority::HighestQuality, lang.text("最高畫質", "Best quality")),
     ]
 }
 
@@ -340,6 +411,27 @@ fn encoder_device(name: &str, catalog: &handbrake::Catalog) -> usize {
 }
 
 impl EditorChoices {
+    fn select_tuning(&self, options: &mut Options, tune: bool, index: i32) {
+        let values = if tune { &self.tuning.tunes } else { &self.tuning.presets };
+        if self.tuning_encoder.is_empty() || index < 0 || index as usize > values.len() {
+            return;
+        }
+        let value = if index == 0 { None } else { Some(values[index as usize - 1].clone()) };
+        if options.tuning.encoder != self.tuning_encoder {
+            options.tuning = handbrake::Tuning::default();
+        }
+        if tune {
+            options.tuning.tune = value;
+        } else {
+            options.tuning.preset = value;
+        }
+        if options.tuning.preset.is_none() && options.tuning.tune.is_none() {
+            options.tuning.encoder.clear();
+        } else {
+            options.tuning.encoder.clone_from(&self.tuning_encoder);
+        }
+    }
+
     fn select_format(&self, index: usize, base_format: &str, base_encoder: &str, options: &mut Options) {
         let Some(format) = self.format_values.get(index) else { return };
         options.format = (format != base_format).then(|| format.clone());
@@ -347,6 +439,7 @@ impl EditorChoices {
             if options.encoder.as_deref().unwrap_or(base_encoder) != encoder {
                 options.encoder = (encoder != base_encoder).then(|| encoder.clone());
                 options.quality = None;
+                options.tuning = Default::default();
             }
         }
     }
@@ -511,6 +604,7 @@ fn build_editor(
 
     let (guide_titles, guide_details, guide_index) = controls::encoder_guide(lang, catalog, encoder, current_fmt);
     let data = EncodingEditorData {
+        tuning: Default::default(),
         guide_intro: lang.text(
             "CPU　用處理器編碼，通常較慢，適合重視畫質與檔案大小的長片。\n內顯　用處理器內建的影音引擎，適合日常快速轉檔，與系統共用記憶體。\n獨顯　用獨立顯卡的影音引擎，適合大量轉檔。速度與畫質取決於顯卡世代和設定。",
             "CPU   Software encoding is often slower and suits long videos where quality and size matter.\nIntegrated GPU   The processor’s video engine shares system memory and speeds up everyday conversions.\nDiscrete GPU   A separate graphics card handles video encoding. Speed and quality depend on the GPU and settings.",
@@ -538,7 +632,7 @@ fn build_editor(
         } else {
             vec_model(vec![])
         },
-        priority_index: priorities(lang).iter().position(|(value, _)| *value == base.preset.priority).unwrap_or(2) as i32,
+        priority_index: base.preset.priority as i32,
         has_numeric_quality: has_numeric_quality && !base.preset.automatic,
         quality_text: quality_text.into(),
         quality_scale_label: quality_scale_label.into(),
@@ -547,6 +641,8 @@ fn build_editor(
         quality_help: if automatic { "".into() } else { help.into() },
     };
     let choices = EditorChoices {
+        tuning_encoder: String::new(),
+        tuning: Default::default(),
         format_values,
         format_encoders,
         device_defaults,
@@ -557,8 +653,72 @@ fn build_editor(
     (data, choices)
 }
 
+fn configure_tuning(
+    ui: &AppWindow,
+    lang: Language,
+    conversion: &mut Conversion,
+    data: &mut EncodingEditorData,
+    choices: &mut EditorChoices,
+    base: Option<&Job>,
+    options: &Options,
+    individual: bool,
+) {
+    let t = |zh, en| lang.text(zh, en);
+    let encoder = base.map_or("", Job::encoder);
+    let settings = &mut data.tuning;
+    settings.preset_label = t("編碼預設", "Encoder Preset").into();
+    settings.tune_label = t("編碼微調", "Encoder Tune").into();
+    settings.preset_help = controls::preset_help(lang, encoder).into();
+    settings.tune_help = controls::tune_help(lang, encoder).into();
+    let status = if let Some(base) = base {
+        match conversion.encoder_choices(encoder, make_notifier(ui.as_weak())) {
+            Some(Some(available)) => {
+                choices.tuning_encoder = encoder.to_owned();
+                choices.tuning = available.clone();
+                let inherited = base.tuning();
+                let selected = (options.tuning.encoder == encoder).then_some(&options.tuning);
+                let default = if individual { t("沿用整批", "Inherit") } else { t("預設", "Default") };
+                let menu = |values: &[String], fallback: Option<&str>, current: Option<&str>| {
+                    if values.is_empty() {
+                        return (vec_model(vec![t("不支援", "Unsupported").into()]), 0);
+                    }
+                    let first = match fallback {
+                        Some(value) => format!("{default} · {value}"),
+                        None => default.to_owned(),
+                    };
+                    let labels = std::iter::once(first).chain(values.iter().cloned()).collect();
+                    let index = values.iter().position(|v| Some(v.as_str()) == current);
+                    (vec_model(labels), index.map_or(0, |i| i as i32 + 1))
+                };
+                (settings.presets, settings.preset_index) = menu(
+                    &available.presets,
+                    inherited.and_then(|v| v.preset.as_deref()).or_else(|| base.default_encoder_preset()),
+                    selected.and_then(|v| v.preset.as_deref()),
+                );
+                if available.tunes.len() == 1 && available.tunes[0] == "none" {
+                    settings.tunes = vec_model(vec![t("無微調（None）", "None").into()]);
+                } else {
+                    (settings.tunes, settings.tune_index) = menu(
+                        &available.tunes,
+                        inherited.and_then(|v| v.tune.as_deref()).or_else(|| base.default_encoder_tune()),
+                        selected.and_then(|v| v.tune.as_deref()),
+                    );
+                }
+                return;
+            }
+            Some(None) => t("無法讀取選項", "Unavailable"),
+            None => t("正在讀取…", "Loading…"),
+        }
+    } else {
+        t("請先選擇編碼器", "Choose encoder")
+    };
+    settings.presets = vec_model(vec![status.into()]);
+    settings.tunes = vec_model(vec![status.into()]);
+}
+
 fn empty_editor() -> EncodingEditorData {
     EncodingEditorData {
+        tuning: Default::default(),
         format_options: vec_model(vec![]),
         format_index: 0,
         device_options: vec_model(vec![]),
@@ -575,7 +735,7 @@ fn empty_editor() -> EncodingEditorData {
         fps_options: vec_model(vec![]),
         fps_index: 0,
         priority_options: vec_model(vec![]),
-        priority_index: 2,
+        priority_index: QualityPriority::Balanced as i32,
         has_numeric_quality: false,
         quality_text: "".into(),
         quality_scale_label: "".into(),
@@ -596,7 +756,9 @@ struct AppState {
     compress: bool,
     overwrite: bool,
     timeline: Timeline,
+    compression_stats: CompressionStats,
     progress: Option<handbrake::Progress>,
+    pending_encoding: Option<f64>,
     cancel: Arc<AtomicBool>,
     pause: Arc<AtomicBool>,
     folders: Folders,
@@ -636,7 +798,9 @@ impl AppState {
             compress: false,
             overwrite: false,
             timeline: Timeline::default(),
+            compression_stats: CompressionStats::default(),
             progress: None,
+            pending_encoding: None,
             cancel: Arc::default(),
             pause: Arc::default(),
             folders: saved.map(Folders::load).unwrap_or_default(),
@@ -788,6 +952,7 @@ impl AppState {
         self.error.clear();
         self.total = 0;
         self.timeline = Timeline::default();
+        self.compression_stats = CompressionStats::default();
         self.finished = 0;
         self.last_completed = None;
         self.failed = 0;
@@ -848,13 +1013,15 @@ impl AppState {
         true
     }
 
-    fn poll(&mut self, ui: &AppWindow) {
+    fn poll(&mut self, ui: &AppWindow, clock_tick: bool) {
+        let was_busy = self.receiver.is_some();
         let mut changed = self.conversion.poll();
         if self.poll_scan() {
             changed = true;
         } else if changed && self.compress {
             self.update_plan();
         }
+        changed |= self.conversion.poll_choices();
         let mut progress_changed = false;
         while let Some(rx) = &self.receiver {
             match rx.try_recv() {
@@ -863,7 +1030,11 @@ impl AppState {
                     self.timeline.started = Some(Instant::now());
                     self.error = self.preferences.language.text("無法暫停，轉檔繼續進行", "Could not pause. Encoding continues.").into();
                 }
+                Ok(Event::Progress(handbrake::Progress::Encoding(fraction))) => {
+                    self.pending_encoding = Some(fraction);
+                }
                 Ok(Event::Progress(p)) => {
+                    self.pending_encoding = None;
                     self.progress = Some(p);
                     progress_changed = true;
                 }
@@ -876,6 +1047,7 @@ impl AppState {
                     changed = true;
                     self.timeline.active = weight;
                     self.progress = None;
+                    self.pending_encoding = None;
                     self.active = Some(i);
                     self.videos[i].status = Status::Working;
                 }
@@ -887,6 +1059,7 @@ impl AppState {
                     self.timeline.processed += self.timeline.active;
                     self.timeline.active = 0.;
                     self.progress = None;
+                    self.pending_encoding = None;
                     self.active = None;
                     match result {
                         Ok(report) => {
@@ -894,6 +1067,9 @@ impl AppState {
                             video.status = Status::Done;
                             video.report = report;
                             video.size = video.destination.metadata().map(|m| m.len()).unwrap_or(0);
+                            if self.compress {
+                                self.compression_stats.record(video.source_size, video.size);
+                            }
                         }
                         Err(error) => {
                             self.failed += 1;
@@ -924,10 +1100,19 @@ impl AppState {
                 }
             }
         }
+        if clock_tick && self.receiver.is_some() {
+            if let Some(fraction) = self.pending_encoding.take() {
+                self.progress = Some(handbrake::Progress::Encoding(fraction));
+                progress_changed = true;
+            }
+        }
         if changed {
             self.sync_ui(ui);
         } else if progress_changed {
             self.sync_progress(ui);
+        }
+        if was_busy && (clock_tick || self.receiver.is_none()) {
+            self.update_clock(ui);
         }
     }
 
@@ -950,6 +1135,16 @@ impl AppState {
         ui.set_show_progress(show_progress);
         if show_progress {
             let completed = self.finished.saturating_sub(self.failed);
+            ui.set_average_compression(if self.compress {
+                self.compression_stats.average(lang).into()
+            } else {
+                "".into()
+            });
+            ui.set_compression_summary(if self.compress && !busy && completed > 0 {
+                self.compression_stats.summary(lang, completed).into()
+            } else {
+                "".into()
+            });
             let mut status = format!("{} {completed} / {}", t("已完成", "Completed"), self.total);
             if self.failed > 0 {
                 status.push_str(&format!("  ·  {} {}", t("失敗", "Failed"), self.failed));
@@ -1015,7 +1210,6 @@ impl AppState {
             };
             ui.set_progress_ratio(total_ratio);
             ui.set_progress_percent(format!("{percent:.1}%").into());
-            self.update_clock(ui);
         }
     }
 
@@ -1038,7 +1232,7 @@ impl AppState {
             lang.text("預計剩餘", "Remaining"), estimate).into());
     }
 
-    fn start_batch(&mut self, notify: impl Fn() + Send + Sync + Clone + 'static) {
+    fn start_batch(&mut self, ui: &AppWindow, notify: impl Fn() + Send + Sync + Clone + 'static) {
         if self.pending_scan.is_some() || self.missing_folder() || (self.compress && self.conversion.job.is_none()) {
             return;
         }
@@ -1054,6 +1248,9 @@ impl AppState {
         self.pause = Arc::default();
         self.timeline = Timeline::default();
         self.timeline.started = Some(Instant::now());
+        self.compression_stats = CompressionStats::default();
+        self.progress = None;
+        self.pending_encoding = None;
         self.finished = 0;
         self.last_completed = None;
         self.failed = 0;
@@ -1072,6 +1269,8 @@ impl AppState {
             self.cancel.clone(),
             self.pause.clone(),
         ));
+        self.sync_ui(ui);
+        self.update_clock(ui);
     }
 
     fn matches_filter(v: &Video, filter: usize) -> bool {
@@ -1175,8 +1374,7 @@ impl AppState {
                 let fps =
                     controls::rate(lang, job.options.fps.as_deref().unwrap_or(&job.preset.fps));
                 let quality = if job.preset.automatic {
-                    priorities(lang).iter().find(|(value, _)| *value == job.preset.priority)
-                        .map(|(_, label)| *label).unwrap_or_default().to_owned()
+                    priorities(lang)[job.preset.priority as usize].1.to_owned()
                 } else {
                     controls::job_quality(job, lang)
                 };
@@ -1359,7 +1557,6 @@ impl AppState {
             };
             rows.push(VideoRow {
                 working: v.status == Status::Working,
-                running: v.status == Status::Working && !paused,
                 index: index as i32,
                 selected: v.selected,
                 selectable: v.status == Status::Ready,
@@ -1369,7 +1566,7 @@ impl AppState {
                     .filter(|job| job.preset.automatic && !matches!(v.status, Status::Done | Status::Existing))
                     .map(|job| {
                         let settings = v.settings(job);
-                        format!("{}  ·  {} {}", settings.encoder(), t("畫質", "Quality"),
+                        format!("{}  ·  {} {}", controls::encoder_summary(&settings), t("畫質", "Quality"),
                             controls::job_quality(&settings, lang))
                     })
                     .unwrap_or_default().into(),
@@ -1449,7 +1646,7 @@ impl AppState {
 
         // Settings dialog props
         ui.set_language_options(vec_model(vec!["繁體中文".into(), "English".into()]));
-        ui.set_language_index(if lang == Language::Chinese { 0 } else { 1 });
+        ui.set_language_index(lang.index());
         ui.set_accent_label(t("主題顏色", "Theme color").into());
         ui.set_accent_options(vec_model(vec![
             t("青綠", "Teal").into(),
@@ -1540,32 +1737,48 @@ impl AppState {
                     options: Options::default(),
                     ..job.clone()
                 };
-                let (mut data, choices) = build_editor(
+                let (mut data, mut choices) = build_editor(
                     lang,
                     catalog,
                     &base,
                     &job.options,
                     self.batch_quality_draft.as_deref(),
                 );
-                if job.preset.automatic && job.options.encoder.is_none() && !self.videos.is_empty() {
+                let mut tuning_base = Some(base);
+                let options = job.options.clone();
+                if job.preset.automatic && job.options.encoder.is_none() {
+                    tuning_base = None;
                     let mut devices = [false; 4];
                     let mut encoders = std::collections::BTreeSet::new();
-                    for video in &self.videos {
-                        let settings = video.settings(job);
-                        devices[encoder_device(settings.encoder(), catalog)] = true;
-                        encoders.insert(settings.encoder().to_owned());
+                    for video in self.videos.iter().filter(|v| v.status == Status::Ready) {
+                        let encoder = video.detected.as_ref().map_or(job.encoder(), |p| &p.encoder);
+                        devices[encoder_device(encoder, catalog)] = true;
+                        encoders.insert(encoder);
                     }
-                    let names = device_labels(lang).into_iter().zip(devices)
-                        .filter_map(|(name, used)| used.then_some(name)).collect::<Vec<_>>();
-                    let mut labels = data.device_options.iter().map(|label| label.to_string()).collect::<Vec<_>>();
-                    labels[0] = format!("{} · {}", t("自動", "Auto"), names.join(" / "));
-                    data.device_options = vec_model(labels);
-                    data.encoder_options = vec_model(vec![if encoders.len() == 1 {
-                        controls::encoder_title(encoders.first().unwrap())
-                    } else {
-                        t("多種編碼器", "Multiple encoders").to_owned()
-                    }]);
+                    if !encoders.is_empty() {
+                        let names = device_labels(lang).into_iter().zip(devices)
+                            .filter_map(|(name, used)| used.then_some(name)).collect::<Vec<_>>();
+                        let mut labels = data.device_options.iter().map(|label| label.to_string()).collect::<Vec<_>>();
+                        labels[0] = format!("{} · {}", t("自動", "Auto"), names.join(" / "));
+                        data.device_options = vec_model(labels);
+                        let label = if encoders.len() == 1 {
+                            let encoder = *encoders.first().unwrap();
+                            let mut base = job.clone();
+                            base.options = Options { encoder: Some(encoder.to_owned()), ..Default::default() };
+                            tuning_base = Some(base);
+                            controls::encoder_title(encoder)
+                        } else {
+                            t("多種編碼器", "Multiple encoders").to_owned()
+                        };
+                        data.encoder_options = vec_model(vec![label]);
+                    }
+                } else if let Some(base) = &mut tuning_base {
+                    base.options.encoder = options.encoder.clone();
                 }
+                configure_tuning(
+                    ui, lang, &mut self.conversion, &mut data, &mut choices,
+                    tuning_base.as_ref(), &options, false,
+                );
                 ui.set_batch_editor(data);
                 self.batch_choices = Some(choices);
             } else {
@@ -1602,7 +1815,7 @@ impl AppState {
                         .into_owned();
                     let mut base = video.base_job(job);
                     base.preset.automatic = false;
-                    let (data, choices) = build_editor(
+                    let (mut data, mut choices) = build_editor(
                         lang,
                         catalog,
                         &base,
@@ -1610,6 +1823,13 @@ impl AppState {
                         self.individual_quality_draft.as_deref(),
                     );
                     let effective = video.settings(job);
+                    if effective.encoder() != base.encoder() {
+                        base.options = Options { encoder: Some(effective.encoder().to_owned()), ..Default::default() };
+                    }
+                    configure_tuning(
+                        ui, lang, &mut self.conversion, &mut data, &mut choices,
+                        Some(&base), &video.options, true,
+                    );
                     let preview = format!(
                         "{}  ·  {}",
                         controls::summary(&effective, lang),
@@ -1711,16 +1931,47 @@ fn main() -> Result<(), slint::PlatformError> {
     let state = Rc::new(RefCell::new(AppState::new()));
     let notify = make_notifier(ui.as_weak());
 
-    // Initial HandBrakeCLI discovery & scan
-    {
-        let mut s = state.borrow_mut();
-        if let Some(cli) = handbrake::discover(s.preferences.cli.as_deref()) {
-            s.conversion.load(cli, None, notify.clone());
-            s.compress = true;
+    let initialize = {
+        let state = state.clone();
+        let notify = notify.clone();
+        move |ui: &AppWindow| {
+            let mut s = state.borrow_mut();
+            let saved = s.preferences.cli.clone();
+            s.conversion.discover(saved.as_deref(), notify.clone());
+            s.compress = s.conversion.loading();
+            s.scan(ui, false);
+            s.sync_ui(ui);
         }
-        s.scan(&ui, false);
+    };
+    let first_launch = state.borrow().save_enabled
+        && !settings_path().is_some_and(|path| path.with_file_name("preferences.txt").is_file());
+    if first_launch {
+        let mut s = state.borrow_mut();
+        s.preferences.language = Language::system();
+        ui.set_initial_language(s.preferences.language.index());
+        ui.set_language_dialog_open(true);
         s.sync_ui(&ui);
+    } else {
+        initialize(&ui);
     }
+
+    ui.on_confirm_language({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        move |index| {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.get_language_dialog_open() {
+                return;
+            }
+            {
+                let mut s = state.borrow_mut();
+                s.preferences.language = Language::from_index(index);
+                s.save_preferences();
+            }
+            ui.set_language_dialog_open(false);
+            initialize(&ui);
+        }
+    });
 
     // Prevent closing while batch job is active
     ui.window().on_close_requested({
@@ -1741,7 +1992,7 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                s.poll(&ui);
+                s.poll(&ui, false);
             }
         }
     });
@@ -1855,12 +2106,10 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                if s.receiver.is_none() {
-                    s.confirm_removal = false;
-                    s.settings_error.clear();
-                    s.sync_ui(&ui);
-                    ui.set_settings_open(true);
-                }
+                s.confirm_removal = false;
+                s.settings_error.clear();
+                s.sync_ui(&ui);
+                ui.set_settings_open(true);
             }
         }
     });
@@ -2056,8 +2305,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     s.sync_ui(&ui);
                     ui.set_overwrite_confirm_open(true);
                 } else {
-                    s.start_batch(notify.clone());
-                    s.sync_ui(&ui);
+                    s.start_batch(&ui, notify.clone());
                 }
             }
         }
@@ -2073,8 +2321,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_overwrite_confirm_open(false);
                 let mut s = state.borrow_mut();
                 if s.overwriting() {
-                    s.start_batch(notify.clone());
-                    s.sync_ui(&ui);
+                    s.start_batch(&ui, notify.clone());
                 }
             }
         }
@@ -2096,15 +2343,14 @@ fn main() -> Result<(), slint::PlatformError> {
         move |idx| {
             if let Some(ui) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                let next = if idx == 0 {
-                    Language::Chinese
-                } else {
-                    Language::English
-                };
+                let next = Language::from_index(idx);
                 if s.preferences.language != next {
                     s.preferences.language = next;
                     s.save_preferences();
                     s.sync_ui(&ui);
+                    if ui.get_show_progress() {
+                        s.update_clock(&ui);
+                    }
                 }
             }
         }
@@ -2149,7 +2395,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let notify = notify.clone();
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            if state.borrow().conversion.loading() {
+            let busy = {
+                let s = state.borrow();
+                s.receiver.is_some() || s.conversion.loading()
+            };
+            if busy {
                 return;
             }
             if let Some(cli) = rfd::FileDialog::new()
@@ -2172,22 +2422,11 @@ fn main() -> Result<(), slint::PlatformError> {
         move || {
             if let Some(ui) = weak.upgrade() {
                 let mut s = state.borrow_mut();
-                if s.conversion.loading() {
+                if s.receiver.is_some() || s.conversion.loading() {
                     return;
                 }
-                if let Some(cli) = handbrake::discover(s.conversion.cli.as_deref()) {
-                    s.conversion.load(cli, None, notify.clone());
-                } else {
-                    let lang = s.preferences.language;
-                    s.conversion.error = lang
-                        .text(
-                            "找不到 HandBrakeCLI.exe，請指定位置。",
-                            "HandBrakeCLI.exe was not found. Select its location.",
-                        )
-                        .into();
-                    s.conversion.job = None;
-                    s.conversion.catalog = None;
-                }
+                let saved = s.preferences.cli.clone();
+                s.conversion.discover(saved.as_deref(), notify.clone());
                 s.sync_ui(&ui);
             }
         }
@@ -2329,11 +2568,26 @@ fn main() -> Result<(), slint::PlatformError> {
                     if job.options.encoder != next {
                         job.options.encoder = next;
                         job.options.quality = None;
+                        job.options.tuning = Default::default();
                         s.batch_quality_draft = None;
                     }
                     s.update_plan();
                     s.sync_ui(&ui);
                 }
+            }
+        }
+    });
+
+    ui.on_batch_tuning_selected({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        move |tune, index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = state.borrow_mut();
+            let AppState { batch_choices, conversion, .. } = &mut *s;
+            if let (Some(choices), Some(job)) = (batch_choices, &mut conversion.job) {
+                choices.select_tuning(&mut job.options, tune, index);
+                s.sync_ui(&ui);
             }
         }
     });
@@ -2577,12 +2831,29 @@ fn main() -> Result<(), slint::PlatformError> {
                         if video.options.encoder != next {
                             video.options.encoder = next;
                             video.options.quality = None;
+                            video.options.tuning = Default::default();
                             s.individual_quality_draft = None;
                         }
                         s.update_plan();
                         s.sync_ui(&ui);
                     }
                 }
+            }
+        }
+    });
+
+    ui.on_individual_tuning_selected({
+        let state = state.clone();
+        let weak = ui.as_weak();
+        move |tune, index| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = state.borrow_mut();
+            let AppState { individual_choices, conversion, videos, .. } = &mut *s;
+            if let (Some(choices), Some(video)) = (
+                individual_choices, conversion.editing.and_then(|i| videos.get_mut(i)),
+            ) {
+                choices.select_tuning(&mut video.options, tune, index);
+                s.sync_ui(&ui);
             }
         }
     });
@@ -2762,9 +3033,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     clock.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
         if let Some(ui) = weak.upgrade() {
-            let state = state.borrow();
+            let mut state = state.borrow_mut();
             if state.timeline.started.is_some() {
-                state.update_clock(&ui);
+                state.poll(&ui, true);
             }
         }
     });
@@ -2813,23 +3084,26 @@ mod tests {
             preset: Preset::automatic(),
             options: Options::default(),
         };
+        assert_eq!(job.quality(), Some(18.));
         job.preset.automatic_resolution = Some(2160);
         job.preset.encoder = "qsv_h265_10bit".into();
-        assert_eq!(job.quality(), Some(28.));
-        job.preset.priority = QualityPriority::HighestQuality;
         assert_eq!(job.quality(), Some(24.));
-        job.preset.priority = QualityPriority::SmallestSize;
-        assert_eq!(job.quality(), Some(32.));
-        job.preset.priority = QualityPriority::Quality;
-        assert_eq!(job.quality(), Some(26.));
+        for (index, (priority, _)) in priorities(Language::Chinese).into_iter().enumerate() {
+            assert_eq!(priority as usize, index);
+            job.preset.priority = priority;
+            assert_eq!(job.quality(), Some(30. - 2. * index as f32));
+        }
         job.preset.priority = QualityPriority::Size;
-        assert_eq!(job.quality(), Some(30.));
         job.preset.automatic_resolution = Some(1080);
-        assert_eq!(job.quality(), Some(27.));
+        assert_eq!(job.quality(), Some(23.));
         job.options.encoder = Some("mf_h265".into());
-        assert_eq!(job.quality(), Some(20.));
-        job.preset.priority = QualityPriority::Quality;
         assert_eq!(job.quality(), Some(24.));
+        job.preset.priority = QualityPriority::Quality;
+        assert_eq!(job.quality(), Some(28.));
+        job.options.encoder = Some("qsv_vp9".into());
+        assert_eq!(job.quality(), Some(116.));
+        job.options.encoder = Some("mpeg4".into());
+        assert_eq!(job.quality(), Some(1.));
         job.options.quality = Some(18.);
         assert_eq!(job.quality(), Some(18.));
     }
@@ -2942,6 +3216,8 @@ mod tests {
                 height: 1080,
                 fps: "30".into(),
                 quality: 22.,
+                encoder_preset: None,
+                encoder_tune: None,
             },
             options: Default::default(),
         };

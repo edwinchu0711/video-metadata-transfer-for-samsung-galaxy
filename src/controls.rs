@@ -1,8 +1,12 @@
 use crate::{
-    handbrake::{quality_scale, Catalog, Job, Options, Preset, Quality},
+    handbrake::{self, quality_scale, Catalog, Job, Options, Preset, Quality},
     preferences::Language,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
 
 pub const HEIGHTS: [u32; 8] = [0, 480, 576, 720, 1080, 1440, 2160, 4320];
 pub const FPS_RATES: [&str; 11] = [
@@ -18,15 +22,33 @@ pub struct Conversion {
     pub error: String,
     pub pending_preset: Option<String>,
     pending: Option<mpsc::Receiver<anyhow::Result<(Option<Catalog>, Job)>>>,
+    encoder_choices: HashMap<String, Option<handbrake::EncoderChoices>>,
+    pending_choices: Option<mpsc::Receiver<(String, Option<handbrake::EncoderChoices>)>>,
 }
 
 impl Conversion {
+    pub fn discover(&mut self, saved: Option<&Path>, notify: impl Fn() + Send + 'static) {
+        self.error = match handbrake::discover(saved) {
+            Ok(Some(cli)) => {
+                self.load(cli, None, notify);
+                return;
+            }
+            Ok(None) => "找不到 HandBrakeCLI.exe，請指定位置。".into(),
+            Err(error) => error.to_string(),
+        };
+        self.cli = None;
+        self.job = None;
+        self.catalog = None;
+    }
+
     pub fn load(&mut self, cli: PathBuf, name: Option<String>, notify: impl Fn() + Send + 'static) {
         self.pending_preset = name.clone();
         let refresh = name.is_none();
         let previous = self.job.take().filter(|_| refresh);
         if refresh {
             self.catalog = None;
+            self.encoder_choices.clear();
+            self.pending_choices = None;
         }
         self.cli = Some(cli.clone());
         self.error.clear();
@@ -63,6 +85,39 @@ impl Conversion {
 
     pub fn loading(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn encoder_choices(
+        &mut self,
+        encoder: &str,
+        notify: impl Fn() + Send + 'static,
+    ) -> Option<&Option<handbrake::EncoderChoices>> {
+        if !self.encoder_choices.contains_key(encoder) && self.pending_choices.is_none() {
+            let cli = self.cli.clone()?;
+            let encoder = encoder.to_owned();
+            let (tx, rx) = mpsc::channel();
+            self.pending_choices = Some(rx);
+            std::thread::spawn(move || {
+                let choices = handbrake::EncoderChoices::load(&cli, &encoder).ok();
+                if tx.send((encoder, choices)).is_ok() {
+                    notify();
+                }
+            });
+        }
+        self.encoder_choices.get(encoder)
+    }
+
+    pub fn poll_choices(&mut self) -> bool {
+        let Some(rx) = &self.pending_choices else { return false };
+        match rx.try_recv() {
+            Ok((encoder, choices)) => {
+                self.encoder_choices.insert(encoder, choices);
+            }
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+        self.pending_choices = None;
+        true
     }
 
     pub fn poll(&mut self) -> bool {
@@ -193,10 +248,71 @@ pub fn summary(job: &Job, lang: Language) -> String {
     format!(
         "{preset}  ·  {}  ·  {}  ·  {} {height}  ·  {} {fps}  ·  {quality}",
         job.extension().to_uppercase(),
-        job.encoder(),
+        encoder_summary(job),
         lang.text("解析度", "Size"),
         lang.text("幀率", "FPS")
     )
+}
+
+pub fn encoder_summary(job: &Job) -> String {
+    let mut summary = job.encoder().to_owned();
+    if let Some(tuning) = job.tuning() {
+        if let Some(preset) = &tuning.preset {
+            summary.push_str(&format!("  ·  Preset {preset}"));
+        }
+        if let Some(tune) = &tuning.tune {
+            summary.push_str(&format!("  ·  Tune {tune}"));
+        }
+    }
+    summary
+}
+
+pub fn preset_help(lang: Language, encoder: &str) -> String {
+    let intro = lang.text(
+        "Encoder Preset 決定編碼器花多少時間分析畫面，會影響速度、細節和檔案大小。先固定畫質數值，再用同一段影片比較不同預設。",
+        "Encoder Preset controls how much time the encoder spends analyzing frames. It affects speed, detail and size. Keep the quality value fixed and compare the same clip.",
+    );
+    let advice = match backend(encoder) {
+        "Intel QSV" => lang.text(
+            "Speed 適合快速預覽。Balanced 適合日常批次轉檔。想保留食物紋理、毛髮或細小文字，先試 Quality，並比較轉檔時間和成品大小。",
+            "Use Speed for previews and Balanced for everyday batches. Try Quality for food textures, hair or fine text. Compare the encoding time and output size.",
+        ),
+        "x264" | "x265" => lang.text(
+            "Medium 適合作為起點。Fast 或 Faster 可以縮短等待時間。Slow 會花更多時間分析畫面，通常能改善壓縮效率。4K 影片建議先試轉一小段。",
+            "Start with Medium. Fast or Faster saves time. Slow spends more time analyzing frames and usually improves compression efficiency. Test a short clip first for 4K.",
+        ),
+        "SVT" => lang.text(
+            "數字越小，編碼通常越慢，壓縮效率越高。系統偵測使用 4，趕時間時可改為 6 或更大的數字。",
+            "Lower numbers usually take longer and improve compression efficiency. System detection uses 4. Try 6 or higher for faster encoding.",
+        ),
+        _ => lang.text(
+            "先使用預設值。若有 Speed、Fast 或 Performance，適合快速轉檔。若有 Quality 或 Slow，可用來比較細節與檔案大小。剪輯格式請依剪輯軟體支援的等級選擇。",
+            "Start with the default. Speed, Fast or Performance favors throughput. Try Quality or Slow to compare detail and size. For editing codecs, choose a profile supported by your editor.",
+        ),
+    };
+    format!("{intro}\n\n{advice}")
+}
+
+pub fn tune_help(lang: Language, encoder: &str) -> String {
+    let intro = lang.text(
+        "Encoder Tune 會依素材特性改變編碼策略。一般手機影片、食物和人物先選 None，或沿用預設。只有編碼器支援的選項才會出現在清單中。",
+        "Encoder Tune adapts encoding to the footage. Start with None or the default for phone videos, food and portraits. Only supported options appear in the list.",
+    );
+    let advice = match backend(encoder) {
+        "x264" | "x265" => lang.text(
+            "Grain 適合保留原片中可見的顆粒，可能增加檔案大小。Animation 適合線條清楚、色塊平整的動畫。Film 適合實拍電影。Stillimage 適合靜態圖像。\n\nPSNR 和 SSIM 用於指標測試。Zerolatency 適合低延遲串流。Fastdecode 可降低播放時的解碼負擔。這些選項依編碼器而異。",
+            "Grain preserves visible grain and may increase size. Animation suits flat colors and line art. Film suits live action. Stillimage is for still images.\n\nPSNR and SSIM are for benchmarks. Zerolatency suits live streaming. Fastdecode reduces playback decoding work. Availability varies by encoder.",
+        ),
+        "SVT" => lang.text(
+            "日常觀賞可選 VQ。PSNR 和 SSIM 適合以量測指標比較編碼效果。若不確定，保留預設值。",
+            "Use VQ for everyday viewing. PSNR and SSIM target measurable metrics. Keep the default if unsure.",
+        ),
+        _ => lang.text(
+            "如果清單只有 None，這個編碼器沒有其他微調模式。想比較食物或細小紋理的保留程度，可先調整編碼預設，再比較同一畫面的細節。",
+            "If only None is available, this encoder offers no additional tuning modes. For food or fine textures, try changing Encoder Preset and compare the same frame.",
+        ),
+    };
+    format!("{intro}\n\n{advice}")
 }
 
 // HandBrake libhb/common.c: current video encoders, excluding legacy aliases.

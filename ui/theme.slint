@@ -1,4 +1,4 @@
-import { Palette, ComboBox, LineEdit } from "std-widgets.slint";
+import { Palette, ComboBox, LineEdit, Slider } from "std-widgets.slint";
 
 export global Theme {
     in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
@@ -516,7 +516,6 @@ export component ThemeCheckBox inherits Rectangle {
 
 export component ProgressFill inherits Rectangle {
     in property <float> ratio;
-    in property <bool> running;
     height: 100%;
     in property <length> track-width;
     width: track-width * max(0.0, min(1.0, ratio));
@@ -524,18 +523,22 @@ export component ProgressFill inherits Rectangle {
     y: 0px;
     border-radius: self.height / 2;
     background: Theme.accent;
-    clip: true;
     animate width { duration: 120ms; }
+}
 
-    if running : Rectangle {
-        width: min(100px, parent.width);
-        height: parent.height;
-        x: (parent.width + self.width) * (mod(animation-tick(), 1.6s) / 1.6s) - self.width;
-        background: @linear-gradient(90deg, transparent, #ffffff60, transparent);
-    }
+export struct EncoderSettings {
+    preset-label: string,
+    tune-label: string,
+    presets: [string],
+    tunes: [string],
+    preset-index: int,
+    tune-index: int,
+    preset-help: string,
+    tune-help: string,
 }
 
 export struct EncodingEditorData {
+    tuning: EncoderSettings,
     format-options: [string],
     format-index: int,
     device-options: [string],
@@ -574,7 +577,8 @@ export component EncodingEditor inherits Rectangle {
     in-out property <bool> pinned-help: false;
 
     callback format-selected(int);
-    callback show-guide();
+    callback show-guide(int);
+    callback tuning-selected(bool, int);
     callback encoder-selected(int, bool);
     callback height-selected(int);
     callback fps-selected(int);
@@ -641,9 +645,36 @@ export component EncodingEditor inherits Rectangle {
                     min-btn-width: 58px;
                     clicked => {
                         root.pinned-help = false;
-                        root.show-guide();
+                        root.show-guide(0);
                     }
                 }
+        }
+
+        if data.tuning.preset-label != "" : HorizontalLayout {
+            spacing: 8px;
+            for is-tune in [false, true] : HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 8px;
+                Text {
+                    width: 98px;
+                    text: is-tune ? data.tuning.tune-label : data.tuning.preset-label;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: is-tune ? data.tuning.tunes : data.tuning.presets;
+                    current-index: is-tune ? data.tuning.tune-index : data.tuning.preset-index;
+                    enabled: !root.loading && self.model.length > 1;
+                    selected => { root.tuning-selected(is-tune, self.current-index); }
+                }
+                SecondaryButton {
+                    text: data.guide-label;
+                    min-btn-width: 58px;
+                    clicked => { root.show-guide(is-tune ? 2 : 1); }
+                }
+            }
         }
 
         HorizontalLayout {
@@ -692,7 +723,7 @@ export component EncodingEditor inherits Rectangle {
 
         quality-row := HorizontalLayout {
             spacing: 8px;
-            alignment: start;
+            alignment: data.priority-options.length > 0 ? LayoutAlignment.stretch : LayoutAlignment.start;
             height: 32px;
 
             Text {
@@ -706,12 +737,52 @@ export component EncodingEditor inherits Rectangle {
 
             if data.priority-options.length > 0 : HorizontalLayout {
                 horizontal-stretch: 1;
-                spacing: 4px;
-                for label[index] in data.priority-options : SegmentedTab {
+                spacing: 12px;
+                Text {
+                    text: data.priority-options[0];
+                    font-size: 12.5px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    min-width: 240px;
                     horizontal-stretch: 1;
-                    text: label;
-                    active: index == data.priority-index;
-                    clicked => { root.priority-selected(index); }
+                    for label[index] in data.priority-options : Rectangle {
+                        width: 2px;
+                        height: 10px;
+                        x: 9px + (parent.width - 20px) * index / (data.priority-options.length - 1);
+                        background: Theme.text-muted;
+                        border-radius: 1px;
+                    }
+                    Slider {
+                        width: 100%;
+                        height: 100%;
+                        minimum: 0;
+                        maximum: data.priority-options.length - 1;
+                        step: 1;
+                        value: data.priority-index;
+                        changed(value) => {
+                            self.value = round(value);
+                            if self.value != data.priority-index {
+                                root.priority-selected(self.value);
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: data.priority-options[data.priority-options.length - 1];
+                    font-size: 12.5px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                Text {
+                    width: 152px;
+                    text: (data.priority-index + 1) + "/7  ·  " + data.priority-options[data.priority-index];
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
                 }
             }
 
@@ -796,7 +867,7 @@ export component EncodingEditor inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 24px;
+                    width: data.priority-options.length > 0 ? 0px : 24px;
                     height: 24px;
                     visible: !root.loading && data.priority-options.length == 0;
                     border-radius: 12px;

@@ -4,9 +4,9 @@
 
 **本專案由 Edwin Chu 獨立開發，與 Samsung Electronics 無隸屬關係，未獲 Samsung 授權或背書。** Samsung 和 Galaxy 名稱僅用於說明相容裝置。相關商標歸各自權利人所有。
 
-## 下載 Windows x64 版 v2.0.0
+## 下載 Windows x64 版 v2.0.1
 
-[直接下載 EXE](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/SamsungVideoMetadataTransfer-v2.0.0-windows-x64.exe) · [下載 ZIP](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/VideoMetadataTransfer-v2.0.0-windows-x64.zip) · [ZIP 的 SHA-256 檢查碼](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.0/SHA256SUMS.txt)
+[直接下載 EXE](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.1/SamsungVideoMetadataTransfer-v2.0.1-windows-x64.exe) · [下載 ZIP](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.1/VideoMetadataTransfer-v2.0.1-windows-x64.zip) · [SHA-256 檢查碼](https://github.com/edwinchu0711/video-metadata-transfer-for-samsung-galaxy/releases/download/v2.0.1/SHA256SUMS.txt)
 
 - **EXE** 下載後雙擊即可執行，無需安裝或解壓縮。
 - **ZIP** 包含相同的主程式、使用說明和授權文件。解壓縮後雙擊 `SamsungVideoMetadataTransfer.exe`。
@@ -23,13 +23,15 @@
 
 「影片設定」可選擇預設後綴 `_compressed`、自訂或不加後綴。自訂文字會直接加在副檔名之前，需要底線時請自行輸入。啟用儲存時，設定會寫入 `%LOCALAPPDATA%\SamsungVideo\preferences.txt`。
 
-首次啟動時資料夾欄位為空。選擇原片資料夾後，程式會在背景掃描影片，補齊必要資料夾後即可開始。啟用儲存設定時，兩種模式分別記住各自的資料夾。可以點擊路徑或「瀏覽」改選資料夾。選擇會儲存在 `%LOCALAPPDATA%\SamsungVideo\folders.txt`。
+首次啟動時會依 Windows 顯示語言預選繁體中文或英文，確認後即可選擇資料夾。選擇原片資料夾後，程式會在背景掃描影片，補齊必要資料夾後即可開始。啟用儲存設定時，兩種模式分別記住各自的資料夾。可以點擊路徑或「瀏覽」改選資料夾。選擇會儲存在 `%LOCALAPPDATA%\SamsungVideo\folders.txt`。
 
 ### 壓縮並複製資訊
 
-1. 發行檔需另行安裝轉檔工具。將 [HandBrakeCLI.exe](https://handbrake.fr/downloads2.php) 放在程式旁，或在右上角「設定」中指定位置。程式啟動時會尋找 HandBrakeCLI，也可按「重新載入」再次檢查。切換模式時會沿用已載入的工具。
+1. 請另行安裝 [HandBrakeCLI](https://handbrake.fr/downloads2.php)。程式會搜尋已儲存的路徑、程式所在資料夾、PATH 及 WinGet 安裝位置。也可在「設定」指定位置或按「重新載入」。轉檔時仍可調整介面設定，HandBrakeCLI 的路徑和重新載入會暫時鎖定。
 2. 選擇「壓縮並複製資訊」，指定原片和成品資料夾。程式掃描第一層的 MP4 和 MOV。
-3. 在「影片設定」選擇「系統偵測」（預設）、原始設定或 HandBrake 內建預設。系統偵測依每支影片的編碼、位元深度和解析度選擇編碼器與畫質。畫質可選最高畫質、偏重畫質、平衡（預設）、偏重檔案大小或最小檔案。可以調整輸出格式、編碼器、解析度上限、幀率上限和畫質。點擊編碼器旁的「說明」可查看適用格式、裝置和畫質調整方式。按單支影片旁的「設定」可覆寫個別欄位，其他欄位沿用整批設定。
+3. 在「影片設定」選擇「系統偵測」（預設）、原始設定或 HandBrake 內建預設。系統偵測依每支影片的編碼、位元深度和解析度選擇編碼器與畫質。七段畫質滑桿預設為第 4 段，向右提高畫質，向左縮小檔案。可以調整輸出格式、編碼器、解析度上限、幀率上限和畫質。按單支影片旁的「設定」可覆寫個別欄位，其他欄位沿用整批設定。
+   - 「編碼預設」（Encoder Preset）和「編碼微調」（Encoder Tune）會列出目前編碼器支援的選項。使用旁邊的「說明」查看速度、壓縮效率及素材類型的建議。整批使用多種編碼器時，請先指定一個編碼器，或在單支影片設定中調整。
+   - 系統偵測預設使用 Intel QSV 和 AMD VCE 的 `quality`、x264、x265、NVIDIA NVENC 及 VP8／VP9 的 `slow`，以及 SVT-AV1 的 `4`。這些設定可能增加轉檔時間。可手動選擇其他預設。
 4. 確認檔名和勾選項目，再按「開始處理」。可點擊原片檔名、原片大小或時長標題切換排序。開始後會固定處理順序。滑鼠移到原片檔名可查看影片和可辨識的拍攝資訊。轉檔期間可暫停或繼續，底部顯示已用時間和預計剩餘時間。總進度依勾選影片的時長加權，並計入目前影片的壓縮百分比。若無法取得部分影片的時長，會用其他影片的平均時長估算。轉換後大小旁的百分比代表成品占原片大小的比例。已有同名成品會跳過。若資訊寫入失敗，會保留通過掃描的壓縮片並顯示原因。
 
 HandBrakeCLI 1.12.0 支援 MP4、MOV、MKV 和 WebM。MP4 和 MOV 使用原有的拍攝資訊寫入方式，MKV 和 WebM 使用標籤。相簿是否能顯示這些標籤取決於裝置和播放器。MP4 寫入時可能同時需要約兩倍壓縮片大小的空間，並會把影片索引移到檔尾。

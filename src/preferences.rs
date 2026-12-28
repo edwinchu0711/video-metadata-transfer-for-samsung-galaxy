@@ -15,6 +15,29 @@ pub enum Language {
 }
 
 impl Language {
+    pub fn system() -> Self {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+            // The low ten bits identify the primary language, independent of region.
+            let primary = unsafe { GetUserDefaultUILanguage() } & 0x03ff;
+            if primary == 0x04 {
+                return Self::Chinese;
+            }
+            return Self::English;
+        }
+        #[cfg(not(windows))]
+        Self::Chinese
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        if index == 0 { Self::Chinese } else { Self::English }
+    }
+
+    pub fn index(self) -> i32 {
+        if self == Self::Chinese { 0 } else { 1 }
+    }
+
     pub fn text<'a>(self, zh: &'a str, en: &'a str) -> &'a str {
         if self == Self::Chinese {
             zh
@@ -72,6 +95,13 @@ impl Language {
                 "No capture metadata in the original",
             ),
             ("無法辨識 HandBrakeCLI 版本", "Unknown HandBrakeCLI version"),
+            (
+                "找不到 HandBrakeCLI.exe，請指定位置。",
+                "HandBrakeCLI.exe was not found. Select its location.",
+            ),
+            ("無法存取 ", "Cannot access "),
+            ("無法執行 ", "Cannot run "),
+            ("無法讀取編碼選項", "Cannot read encoder options"),
             (
                 "無法讀取 HandBrakeCLI 預設或編碼器",
                 "Cannot read HandBrakeCLI presets or encoders",

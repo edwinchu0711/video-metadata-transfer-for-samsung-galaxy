@@ -11,7 +11,8 @@ import {
     StatusBadge,
     SummaryChipsBar,
     FolderRow,
-    EncodingEditorData
+    EncodingEditorData,
+    EncoderSettings
 } from "theme.slint";
 import {
     UiStrings,
@@ -22,11 +23,10 @@ import {
     HelpDialog
 } from "dialogs.slint";
 
-export { Palette, Theme, UiStrings, EncodingEditorData, SummaryChip }
+export { Palette, Theme, UiStrings, EncodingEditorData, EncoderSettings, SummaryChip }
 
 export struct VideoRow {
     working: bool,
-    running: bool,
     index: int,
     selected: bool,
     selectable: bool,
@@ -54,6 +54,7 @@ component SortHeader inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     in property <bool> descending;
+    in property <bool> align-left: false;
     callback clicked();
     background: touch.has-hover ? Theme.bg-hover : transparent;
     border-radius: 4px;
@@ -62,7 +63,7 @@ component SortHeader inherits Rectangle {
         color: root.selected || touch.has-hover ? Theme.accent : Theme.text-secondary;
         font-size: 12.5px;
         font-weight: 700;
-        horizontal-alignment: center;
+        horizontal-alignment: root.align-left ? left : center;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -90,6 +91,13 @@ export component AppWindow inherits Window {
     private property <length> col-conv-size-w: 144px;
     private property <length> col-single-w: 84px;
     private property <length> col-status-w: 136px;
+    private property <length> column-gap: 8px;
+    private property <length> table-padding: 12px;
+    private property <length> filename-width: (list-scroll.visible-width
+        - 2 * root.table-padding - root.col-check-w - root.col-arrow-w
+        - root.col-duration-w - root.col-orig-size-w - root.col-conv-size-w
+        - root.col-status-w - 7 * root.column-gap
+        - (root.compress ? root.col-single-w + root.column-gap : 0px)) / 2;
 
     in property <UiStrings> s;
     in property <bool> busy: false;
@@ -131,6 +139,8 @@ export component AppWindow inherits Window {
     // Bottom status / progress / actions
     in property <bool> show-progress: false;
     in property <string> time-summary;
+    in property <string> average-compression;
+    in property <string> compression-summary;
     private property <int> hovered-video: -1;
     changed filter => { root.hovered-video = -1; }
     changed sort-column => { root.hovered-video = -1; }
@@ -149,6 +159,8 @@ export component AppWindow inherits Window {
 
     // Modal visibility
     in-out property <bool> settings-open: false;
+    in property <bool> language-dialog-open: false;
+    in-out property <int> initial-language: 0;
     in-out property <bool> video-settings-open: false;
     in-out property <bool> individual-open: false;
     in-out property <bool> overwrite-confirm-open: false;
@@ -208,6 +220,7 @@ export component AppWindow inherits Window {
 
     // Settings dialog callbacks
     callback language-selected(int);
+    callback confirm-language(int);
     callback accent-selected(int);
     callback theme-selected(int);
     callback browse-cli();
@@ -222,6 +235,7 @@ export component AppWindow inherits Window {
     callback preset-selected(int);
     callback batch-format-selected(int);
     callback batch-encoder-selected(int, bool);
+    callback batch-tuning-selected(bool, int);
     callback batch-height-selected(int);
     callback batch-fps-selected(int);
     callback quality-priority-selected(int);
@@ -236,6 +250,7 @@ export component AppWindow inherits Window {
     // Individual dialog callbacks
     callback individual-format-selected(int);
     callback individual-encoder-selected(int, bool);
+    callback individual-tuning-selected(bool, int);
     callback individual-height-selected(int);
     callback individual-fps-selected(int);
     callback individual-quality-step(int);
@@ -302,7 +317,6 @@ export component AppWindow inherits Window {
 
                     SecondaryButton {
                         text: s.settings-btn;
-                        enabled: !root.busy;
                         min-btn-width: 84px;
                         btn-height: 28px;
                         clicked => { root.open-settings(); }
@@ -477,9 +491,9 @@ export component AppWindow inherits Window {
                                 y: 0px;
                                 width: list-scroll.visible-width;
                                 height: parent.height;
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 8px;
+                                padding-left: root.table-padding;
+                                padding-right: root.table-padding;
+                                spacing: root.column-gap;
 
                                 VerticalLayout {
                                     width: root.col-check-w;
@@ -495,7 +509,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 SortHeader {
-                                    horizontal-stretch: 1;
+                                    width: root.filename-width;
+                                    align-left: true;
                                     label: s.col-original-name;
                                     selected: root.sort-column == 0;
                                     descending: root.descending;
@@ -514,7 +529,7 @@ export component AppWindow inherits Window {
                                 }
 
                                 Text {
-                                    horizontal-stretch: 1;
+                                    width: root.filename-width;
                                     text: s.col-output-name;
                                     font-family: Theme.font-ui;
                                     font-size: 12.5px;
@@ -592,14 +607,14 @@ export component AppWindow inherits Window {
                                     row-touch := TouchArea {}
 
                                     VerticalLayout {
-                                        padding-left: 12px;
-                                        padding-right: 12px;
+                                        padding-left: root.table-padding;
+                                        padding-right: root.table-padding;
                                         padding-top: 6px;
                                         padding-bottom: 6px;
                                         spacing: 4px;
 
                                         HorizontalLayout {
-                                            spacing: 8px;
+                                            spacing: root.column-gap;
                                             min-height: 32px;
 
                                             VerticalLayout {
@@ -652,7 +667,7 @@ export component AppWindow inherits Window {
 
                                             // Original filename (selectable for copy)
                                             VerticalLayout {
-                                                horizontal-stretch: 1;
+                                                width: root.filename-width;
                                                 alignment: center;
                                                 filename := Rectangle {
                                                     height: 22px;
@@ -705,7 +720,7 @@ export component AppWindow inherits Window {
 
                                             // Output filename (selectable for copy)
                                             VerticalLayout {
-                                                horizontal-stretch: 1;
+                                                width: root.filename-width;
                                                 alignment: center;
                                                 Rectangle {
                                                     height: 22px;
@@ -810,7 +825,6 @@ export component AppWindow inherits Window {
                                                     ProgressFill {
                                                         track-width: parent.width;
                                                         ratio: root.file-progress;
-                                                        running: row.running;
                                                     }
                                                 }
                                             }
@@ -910,12 +924,28 @@ export component AppWindow inherits Window {
                             color: Theme.text-primary;
                             overflow: elide;
                         }
+                        if root.average-compression != "" : Text {
+                            text: root.average-compression;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: Theme.accent;
+                            font-weight: 600;
+                        }
                         if root.compress : Text {
                             text: root.time-summary;
                             font-size: 13px;
                             color: Theme.accent;
                             font-weight: 600;
                         }
+                    }
+
+                    if root.compression-summary != "" : Text {
+                        text: root.compression-summary;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.text-primary;
+                        font-weight: 600;
+                        wrap: word-wrap;
                     }
 
                     if root.progress-active != "" : Text {
@@ -937,7 +967,6 @@ export component AppWindow inherits Window {
                         ProgressFill {
                             track-width: parent.width;
                             ratio: root.progress-ratio;
-                            running: root.busy && !root.paused;
                         }
 
                         Text {
@@ -1048,6 +1077,47 @@ export component AppWindow inherits Window {
     }
 
     // Modal overlays
+    if root.language-dialog-open : Rectangle {
+        background: Theme.scrim;
+        TouchArea {}
+        Rectangle {
+            width: 360px;
+            height: content.preferred-height;
+            border-radius: 12px;
+            background: Theme.bg-elevated;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 18px;
+                Text {
+                    text: "選擇語言 / Choose language";
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Theme.text-primary;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SegmentedTab {
+                        text: "繁體中文";
+                        active: root.initial-language == 0;
+                        clicked => { root.initial-language = 0; }
+                    }
+                    SegmentedTab {
+                        text: "English";
+                        active: root.initial-language == 1;
+                        clicked => { root.initial-language = 1; }
+                    }
+                }
+                PrimaryButton {
+                    text: root.initial-language == 0 ? "繼續" : "Continue";
+                    clicked => { root.confirm-language(root.initial-language); }
+                }
+            }
+        }
+    }
+
     if root.settings-open : SettingsDialog {
         width: 100%;
         height: 100%;
@@ -1063,7 +1133,7 @@ export component AppWindow inherits Window {
         cli-status: root.cli-status;
         cli-path: root.cli-path;
         cli-error: root.cli-error;
-        cli-loading: root.cli-loading;
+        cli-loading: root.cli-loading || root.busy;
         save-enabled: root.save-enabled;
         confirm-removal: root.confirm-removal;
         removed-settings: root.removed-settings;
@@ -1099,6 +1169,7 @@ export component AppWindow inherits Window {
         preset-selected(i) => { root.preset-selected(i); }
         format-selected(i) => { root.batch-format-selected(i); }
         encoder-selected(i, device) => { root.batch-encoder-selected(i, device); }
+        tuning-selected(tune, index) => { root.batch-tuning-selected(tune, index); }
         height-selected(i) => { root.batch-height-selected(i); }
         fps-selected(i) => { root.batch-fps-selected(i); }
         priority-selected(i) => { root.quality-priority-selected(i); }
@@ -1121,6 +1192,7 @@ export component AppWindow inherits Window {
         has-overrides: root.individual-has-overrides;
         format-selected(i) => { root.individual-format-selected(i); }
         encoder-selected(i, device) => { root.individual-encoder-selected(i, device); }
+        tuning-selected(tune, index) => { root.individual-tuning-selected(tune, index); }
         height-selected(i) => { root.individual-height-selected(i); }
         fps-selected(i) => { root.individual-fps-selected(i); }
         quality-step(d) => { root.individual-quality-step(d); }

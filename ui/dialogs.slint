@@ -276,17 +276,17 @@ export component SettingsDialog inherits Rectangle {
                         background: Theme.bg-input;
                         border-width: 1px;
                         border-color: Theme.border;
-                        height: 28px;
+                        height: max(28px, cli-path-text.preferred-height + 8px);
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
-                            Text {
+                            cli-path-text := Text {
                                 text: root.cli-path;
                                 font-family: Theme.font-ui;
                                 font-size: 12px;
                                 color: Theme.text-secondary;
                                 vertical-alignment: center;
-                                overflow: elide;
+                                wrap: char-wrap;
                             }
                         }
                     }
@@ -412,6 +412,7 @@ export component SettingsDialog inherits Rectangle {
 
 component EncoderGuide inherits Rectangle {
     in property <EncodingEditorData> data;
+    in property <int> topic;
     in property <string> close-label;
     in property <string> s-title;
     callback close();
@@ -431,12 +432,13 @@ component EncoderGuide inherits Rectangle {
             padding: 22px;
             spacing: 14px;
             Text {
-                text: s-title;
+                text: root.topic == 1 ? data.tuning.preset-label
+                    : root.topic == 2 ? data.tuning.tune-label : s-title;
                 font-size: 18px;
                 font-weight: 700;
                 color: Theme.text-primary;
             }
-            ComboBox {
+            if root.topic == 0 : ComboBox {
                 model: data.guide-titles;
                 current-index: root.selected-index;
                 selected => { root.selected-index = self.current-index; }
@@ -447,7 +449,7 @@ component EncoderGuide inherits Rectangle {
                     width: parent.visible-width;
                     alignment: start;
                     spacing: 14px;
-                    Rectangle {
+                    if root.topic == 0 : Rectangle {
                         background: Theme.accent-soft;
                         border-radius: 8px;
                         VerticalLayout {
@@ -461,7 +463,9 @@ component EncoderGuide inherits Rectangle {
                         }
                     }
                     Text {
-                        text: data.guide-details[root.selected-index];
+                        text: root.topic == 1 ? data.tuning.preset-help
+                            : root.topic == 2 ? data.tuning.tune-help
+                            : data.guide-details[root.selected-index];
                         font-family: Theme.font-ui;
                         font-size: 14px;
                         wrap: word-wrap;
@@ -501,8 +505,9 @@ export component VideoSettingsDialog inherits Rectangle {
     callback preset-selected(int);
     callback priority-selected(int);
     callback format-selected(int);
-    private property <bool> guide-open;
+    private property <int> guide-topic: -1;
     callback encoder-selected(int, bool);
+    callback tuning-selected(bool, int);
     callback height-selected(int);
     callback fps-selected(int);
     callback quality-step(int);
@@ -588,7 +593,8 @@ export component VideoSettingsDialog inherits Rectangle {
                     data: root.editor;
                     label-format: s.label-format;
                     label-encoder: s.label-encoder;
-                    show-guide => { root.guide-open = true; }
+                    show-guide(topic) => { root.guide-topic = topic; }
+                    tuning-selected(tune, index) => { root.tuning-selected(tune, index); }
                     label-height: s.label-height;
                     label-fps: s.label-fps;
                     label-quality: s.label-quality;
@@ -733,13 +739,14 @@ export component VideoSettingsDialog inherits Rectangle {
             }
         }
     }
-    if root.guide-open : EncoderGuide {
+    if root.guide-topic >= 0 : EncoderGuide {
+        topic: root.guide-topic;
         width: 100%;
         height: 100%;
         data: root.editor;
         close-label: s.done-btn;
         s-title: s.label-encoder;
-        close => { root.guide-open = false; }
+        close => { root.guide-topic = -1; }
     }
 }
 
@@ -751,8 +758,9 @@ export component IndividualVideoDialog inherits Rectangle {
     in property <bool> has-overrides;
 
     callback format-selected(int);
-    private property <bool> guide-open;
+    private property <int> guide-topic: -1;
     callback encoder-selected(int, bool);
+    callback tuning-selected(bool, int);
     callback height-selected(int);
     callback fps-selected(int);
     callback quality-step(int);
@@ -813,7 +821,8 @@ export component IndividualVideoDialog inherits Rectangle {
                 data: root.editor;
                 label-format: s.label-format;
                 label-encoder: s.label-encoder;
-                show-guide => { root.guide-open = true; }
+                show-guide(topic) => { root.guide-topic = topic; }
+                tuning-selected(tune, index) => { root.tuning-selected(tune, index); }
                 label-height: s.label-height;
                 label-fps: s.label-fps;
                 label-quality: s.label-quality;
@@ -851,13 +860,14 @@ export component IndividualVideoDialog inherits Rectangle {
             }
         }
     }
-    if root.guide-open : EncoderGuide {
+    if root.guide-topic >= 0 : EncoderGuide {
+        topic: root.guide-topic;
         width: 100%;
         height: 100%;
         data: root.editor;
         close-label: s.done-btn;
         s-title: s.label-encoder;
-        close => { root.guide-open = false; }
+        close => { root.guide-topic = -1; }
     }
 }
 
